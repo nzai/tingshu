@@ -65,7 +65,9 @@ body{
 #sidebar header button span{white-space:nowrap}
 #sidebar header .tools button{flex:1; justify-content:center}
 #sidebar header button:hover{color:var(--fg); border-color:var(--accent)}
-#sidebar header #theme-btn{display:grid; place-items:center; padding:5px 8px; color:var(--dim)}
+/* 这里千万别用 display:grid：按钮里是「图标 + 文字」两个子元素，
+   grid 会把它们排成上下两行，看起来就像图标掉到了字上面 */
+#sidebar header #theme-btn{display:inline-flex; align-items:center; gap:4px; flex:0 0 auto}
 #sidebar header #theme-btn svg{display:block}
 #tree{overflow:auto; padding:8px 6px 28px; flex:1; min-height:0}
 #tree details{margin:1px 0}
