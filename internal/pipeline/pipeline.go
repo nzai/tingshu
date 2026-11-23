@@ -274,7 +274,10 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 		}
 	}
 	if body == "" {
-		title, body, err = Narrate(ctx, deps.LLM, ChapterInput{Num: ch.Num, TitleEN: ch.Title, Text: text, Figures: figs})
+		title, body, err = Narrate(ctx, deps.LLM, ChapterInput{
+			Num: ch.Num, TitleEN: ch.Title, BookTitle: meta.Title, Author: meta.Author,
+			PageFrom: start, PageTo: end, Text: text, Paras: sourceParas, Figures: figs,
+		})
 		if err != nil {
 			return err
 		}

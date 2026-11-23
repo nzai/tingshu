@@ -90,6 +90,8 @@ func (l *LLM) UnmarshalYAML(n *yaml.Node) error {
 // TTS 是引擎注册表。Engines 里每一项对应一个可拔插的合成器。
 type TTS struct {
 	DefaultEngine string   `yaml:"default_engine"`
+	DefaultVoice  string   `yaml:"default_voice"`
+	DefaultRate   string   `yaml:"default_rate"`
 	Workers       int      `yaml:"workers"`
 	Engines       []Engine `yaml:"engines"`
 }
@@ -158,6 +160,12 @@ func (c *Config) applyDefaults() {
 	}
 	if c.TTS.DefaultEngine == "" {
 		c.TTS.DefaultEngine = "edge"
+	}
+	if c.TTS.DefaultVoice == "" {
+		c.TTS.DefaultVoice = "zh-CN-YunxiNeural"
+	}
+	if c.TTS.DefaultRate == "" {
+		c.TTS.DefaultRate = "+8%"
 	}
 	if c.TTS.Workers == 0 {
 		c.TTS.Workers = 2

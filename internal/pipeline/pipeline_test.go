@@ -279,3 +279,29 @@ func TestRebuildFromTTSReusesScriptAndAlignment(t *testing.T) {
 		t.Fatalf("只重合成时不该再调模型：%d -> %d", first, c.chats)
 	}
 }
+
+type promptRecorder struct{ all []string }
+
+func (p *promptRecorder) Chat(_ context.Context, _, user string) (string, error) {
+	p.all = append(p.all, user)
+	return "TITLE: 标题\n\n甲。乙。", nil
+}
+func (p *promptRecorder) joined() string { return strings.Join(p.all, "\n@@\n") }
+func (p *promptRecorder) Describe(context.Context, string, string, []byte) (string, error) {
+	return "图注", nil
+}
+
+func TestBuildPassesBookInfoToNarrator(t *testing.T) {
+	dir := newBook(t)
+	rec := &promptRecorder{}
+	deps := Deps{LLM: rec, PDF: fakePDF{}, TTS: &countingSynth{}, Workers: 1}
+	if err := Build(context.Background(), deps, dir, Options{OnlyChapter: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rec.joined(), "Wizard") {
+		t.Fatalf("写稿提示里没有真实书名: %.160s", rec.joined())
+	}
+	if strings.Contains(rec.joined(), "这本书") || strings.Contains(rec.joined(), "未署名") {
+		t.Fatalf("还在用占位书名/作者: %.160s", rec.joined())
+	}
+}

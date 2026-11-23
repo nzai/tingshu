@@ -38,8 +38,8 @@ func newAddCmd(cfgPath *string) *cobra.Command {
 	cmd.Flags().StringVar(&f.author, "author", "", "作者（缺省读 PDF 元数据）")
 	cmd.Flags().StringVar(&f.title, "title", "", "书名（缺省读 PDF 元数据）")
 	cmd.Flags().StringVar(&f.engine, "engine", "", "TTS 引擎 id")
-	cmd.Flags().StringVar(&f.voice, "voice", "zh-CN-YunxiNeural", "音色 id")
-	cmd.Flags().StringVar(&f.rate, "rate", "+8%", "语速")
+	cmd.Flags().StringVar(&f.voice, "voice", "", "音色 id（默认取 config 的 tts.default_voice）")
+	cmd.Flags().StringVar(&f.rate, "rate", "", "语速（默认取 config 的 tts.default_rate）")
 	cmd.Flags().StringVar(&f.pages, "pages", "", "手动页码（如 1-20,21-40）")
 	return cmd
 }

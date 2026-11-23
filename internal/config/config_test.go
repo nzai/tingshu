@@ -31,6 +31,9 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if c.LLM.MaxTokens != 32000 {
 		t.Fatalf("max_tokens = %d, want 32000", c.LLM.MaxTokens)
 	}
+	if c.TTS.DefaultVoice != "zh-CN-YunxiNeural" || c.TTS.DefaultRate != "+8%" {
+		t.Fatalf("默认音色没补上: %q %q", c.TTS.DefaultVoice, c.TTS.DefaultRate)
+	}
 	if c.TTS.DefaultEngine != "edge" {
 		t.Fatalf("default engine = %q, want edge", c.TTS.DefaultEngine)
 	}

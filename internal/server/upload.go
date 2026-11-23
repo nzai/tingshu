@@ -73,7 +73,11 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	book := library.BookJSON{Author: author, Title: title,
-		TTS: library.BookTTS{Engine: s.cfg.TTS.DefaultEngine, Voice: "zh-CN-YunxiNeural", Rate: "+8%"}}
+		TTS: library.BookTTS{
+			Engine: s.cfg.TTS.DefaultEngine,
+			Voice:  s.cfg.TTS.DefaultVoice,
+			Rate:   s.cfg.TTS.DefaultRate,
+		}}
 	if err := writeJSONFile(filepath.Join(bookDir, "book.json"), book); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

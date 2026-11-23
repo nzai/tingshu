@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -299,9 +300,16 @@ func WriteAlign(path string, spans []AlignSpan) error {
 	return writeJSON(path, spans)
 }
 
+// writeJSON 原子写：tmp + rename。
+// 编码失败必须返回错误——早先的版本会吞掉它并写入 "null"，
+// 那样 cues.json 会被悄悄写成 null，播放器只是"没有字幕"，很难查。
 func writeJSON(path string, v any) error {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return fmt.Errorf("编码 %s: %w", path, err)
+	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, mustJSON(v), 0o644); err != nil {
+	if err := os.WriteFile(tmp, append(raw, '\n'), 0o644); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
