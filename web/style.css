@@ -1,25 +1,45 @@
-/* 四套皮肤，全部走 CSS 变量；默认"素纸"（浅色），不依赖 JS 也不会闪 */
-:root,[data-theme="paper"]{
-  --bg:#faf8f4; --bg2:#f2eee7; --line:#e3ddd2; --fg:#2b2926; --dim:#8a8478;
-  --accent:#8b7355; --hl:#efe6d3; --sub:#f7f4ee; --btn:#ece7de; --hover:#eee9df;
-  --body:#4a463f; --pagenum:#b3aa9b; --shadow:rgba(120,100,70,.10); color-scheme:light;
+/* 四套皮肤，取色自四组参考站点的"设计感"，全部走 CSS 变量 */
+:root,[data-theme="shu"]{
+  /* 京鼎樓：暖纸底 + 朱红 + 墨字 */
+  --bg:#f9f7f3; --bg2:#f3f0e9; --line:#e6e0d5; --fg:#2f3437; --dim:#8b867e;
+  --accent:#a8000f; --hl:#f7eae7; --sub:#f8f5f0; --btn:#efe9e1; --hover:#f1ece4;
+  --body:#41464a; --pagenum:#b7afa3; --shadow:rgba(120,70,45,.10);
+  --font-head:"Hiragino Mincho ProN","Songti SC","Noto Serif SC",serif;
+  --grain:.035; color-scheme:light;
 }
-[data-theme="sepia"]{
-  --bg:#f4ecdc; --bg2:#ece2ce; --line:#ddcfb4; --fg:#3a3226; --dim:#8c7f68;
-  --accent:#96703c; --hl:#e7d6b8; --sub:#f0e7d5; --btn:#e6dac2; --hover:#e3d5bb;
-  --body:#4d4334; --pagenum:#b6a488; --shadow:rgba(120,95,50,.12); color-scheme:light;
+[data-theme="moss"]{
+  /* アンジャリ六甲：鼠尾草绿 + 暖灰 + 炭 */
+  --bg:#f4f6f3; --bg2:#eaede7; --line:#d7dcd3; --fg:#313632; --dim:#7f867c;
+  --accent:#5b7561; --hl:#e0e9df; --sub:#f2f5f1; --btn:#e6eae2; --hover:#e8ece4;
+  --body:#454b45; --pagenum:#a8afa4; --shadow:rgba(70,90,70,.11);
+  --font-head:"Hiragino Kaku Gothic ProN","PingFang SC",system-ui,sans-serif;
+  --grain:.03; color-scheme:light;
 }
-[data-theme="slate"]{
-  --bg:#eef1f3; --bg2:#e5eaee; --line:#d2dae0; --fg:#26313a; --dim:#71808c;
-  --accent:#4f7186; --hl:#dbe6ed; --sub:#e9eef1; --btn:#dde5ea; --hover:#d8e0e6;
-  --body:#41505b; --pagenum:#9aabb6; --shadow:rgba(60,90,110,.12); color-scheme:light;
+[data-theme="bottle"]{
+  /* キングラムリカー：近黑墨绿 + 极简细线 + 暖白字 */
+  --bg:#12171a; --bg2:#1a2124; --line:#2b3337; --fg:#eceee9; --dim:#8c9497;
+  --accent:#e2ded5; --hl:#232b2e; --sub:#0f1416; --btn:#20282b; --hover:#222a2d;
+  --body:#c6c9c4; --pagenum:#5f686b; --shadow:rgba(0,0,0,.45);
+  --font-head:"Hiragino Mincho ProN","Songti SC","Noto Serif SC",serif;
+  --grain:0; color-scheme:dark;
 }
-[data-theme="ink"]{
-  --bg:#1b1c1f; --bg2:#232529; --line:#33363c; --fg:#e6e4df; --dim:#9a978f;
-  --accent:#b9a47c; --hl:#332d23; --sub:#17181b; --btn:#2a2d33; --hover:#2b2e34;
-  --body:#cbcs; --body:#c9c6bf; --pagenum:#6c6a64; --shadow:rgba(0,0,0,.35); color-scheme:dark;
+[data-theme="indigo"]{
+  /* PEGASUS：白底 + 靛蓝 + 一点金 */
+  --bg:#fbfbfa; --bg2:#f2f3f4; --line:#e0e1e3; --fg:#2b2d33; --dim:#83868d;
+  --accent:#484774; --hl:#e9e9f1; --sub:#f7f8f8; --btn:#ecedef; --hover:#eef0f2;
+  --body:#43464d; --pagenum:#adb0b6; --shadow:rgba(60,60,100,.10);
+  --font-head:"Hiragino Kaku Gothic ProN","PingFang SC",system-ui,sans-serif;
+  --grain:.02; color-scheme:light;
 }
-
+/*
+ * 纸张颗粒：一层极淡的噪点，叠在上面才有"纸"的质感而不是纯色块。
+ * 只给浅色皮肤用；墨瓶那套是纯平色，故意不加。
+ */
+body::after{
+  content:""; position:fixed; inset:0; z-index:3; pointer-events:none;
+  opacity:var(--grain,0); mix-blend-mode:multiply;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+}
 *{box-sizing:border-box}
 [hidden]{display:none !important}
 html,body{margin:0;height:100%}
@@ -31,7 +51,8 @@ body{
 }
 #sidebar{background:var(--bg2); border-right:1px solid var(--line); display:flex; flex-direction:column; overflow:hidden; position:relative}
 #sidebar header{display:flex; align-items:center; gap:6px; padding:14px 14px; border-bottom:1px solid var(--line)}
-#sidebar h1{font-size:14px; margin:0; letter-spacing:.14em; color:var(--dim); font-weight:500; flex:1}
+#sidebar h1{font-size:14px; margin:0; letter-spacing:.22em; color:var(--fg); font-weight:500; flex:1;
+  font-family:var(--font-head)}
 #sidebar .mark{width:20px; height:20px; border-radius:6px; display:block}
 #sidebar header button{
   background:transparent; color:var(--dim); border:1px solid var(--line); border-radius:7px;
@@ -55,7 +76,9 @@ body{
 
 #stage{display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden}
 #titlebar{padding:13px 30px; border-bottom:1px solid var(--line); display:flex; gap:14px; align-items:center}
-#titlebar h2{margin:0; font-size:16px; font-weight:600; letter-spacing:.01em}
+#titlebar h2{margin:0; font-size:17px; font-weight:600; letter-spacing:.02em;
+  font-family:var(--font-head); position:relative; padding-bottom:3px}
+#titlebar h2::after{content:""; position:absolute; left:0; bottom:0; width:26px; height:2px; background:var(--accent); border-radius:2px; opacity:.85}
 #chapter-meta{color:var(--dim); font-size:12px; flex:1}
 #view{background:transparent; color:var(--dim); border:1px solid var(--line); border-radius:7px; padding:5px 10px; font-size:12px; cursor:pointer}
 #view:hover{color:var(--fg); border-color:var(--accent)}
@@ -81,9 +104,9 @@ body{
 /* 空状态 */
 .empty{max-width:660px; margin:5vh auto 0; padding:0 6px}
 .empty .logo{width:68px; height:68px; display:block; margin-bottom:16px; filter:drop-shadow(0 6px 18px var(--shadow))}
-.empty h3{font-size:17px; margin:0 0 20px; font-weight:600; letter-spacing:.02em}
+.empty h3{font-size:19px; margin:0 0 20px; font-weight:600; letter-spacing:.04em; font-family:var(--font-head)}
 .empty .stats{display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:24px}
-.empty .stats div{background:var(--bg2); border:1px solid var(--line); border-radius:11px; padding:13px 8px; text-align:center}
+.empty .stats div{background:var(--bg2); box-shadow:0 1px 0 var(--line) inset; border:1px solid var(--line); border-radius:11px; padding:13px 8px; text-align:center}
 .empty .stats b{display:block; font-size:19px; color:var(--accent); font-variant-numeric:tabular-nums}
 .empty .stats span{display:block; font-size:11px; color:var(--dim); margin-top:5px}
 .empty .tips{margin:0; padding-left:17px; color:var(--body); font-size:13px; line-height:2.05}
@@ -96,10 +119,10 @@ body{
   font-size:13px; padding:7px 9px; border-radius:7px; cursor:pointer; text-align:left}
 #theme-menu button:hover{background:var(--hover)}
 #theme-menu i{width:14px; height:14px; border-radius:50%; border:1px solid var(--line); display:inline-block}
-#theme-menu button[data-theme="paper"] i{background:#faf8f4}
-#theme-menu button[data-theme="sepia"] i{background:#f4ecdc}
-#theme-menu button[data-theme="slate"] i{background:#eef1f3}
-#theme-menu button[data-theme="ink"] i{background:#1b1c1f}
+#theme-menu button[data-theme="shu"] i{background:#f9f7f3; box-shadow:inset 0 0 0 3px #a8000f}
+#theme-menu button[data-theme="moss"] i{background:#eaede7; box-shadow:inset 0 0 0 3px #5b7561}
+#theme-menu button[data-theme="indigo"] i{background:#f2f3f4; box-shadow:inset 0 0 0 3px #484774}
+#theme-menu button[data-theme="bottle"] i{background:#12171a; box-shadow:inset 0 0 0 3px #e2ded5}
 
 #import{padding:10px 14px; border-bottom:1px solid var(--line); display:flex; flex-direction:column; gap:8px}
 #import input{background:var(--bg); border:1px solid var(--line); color:var(--fg); border-radius:7px; padding:7px 9px; font-size:13px}
