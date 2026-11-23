@@ -151,7 +151,10 @@ body{
 #import button{flex:1; background:var(--btn); color:var(--fg); border:1px solid var(--line); border-radius:7px; padding:7px; cursor:pointer; font-size:13px}
 
 #open-list{display:none}
-#close-list{display:none}
+/* 「收起」只对手机有意义（把目录抽屉关掉）；桌面端三栏并排，没有可收的东西。
+   注意选择器要带上 #sidebar header，否则会被 `#sidebar header button` 的
+   display:inline-flex 盖过去，按钮在桌面端一直露着又点不动。 */
+#sidebar header #close-list{display:none}
 @media (max-width:760px){
   body{display:flex; flex-direction:column}
   #sidebar{flex:0 0 auto; max-height:44vh; min-height:0}
@@ -164,7 +167,7 @@ body{
   .empty .stats{grid-template-columns:repeat(2,1fr)}
   .empty .tips{font-size:12.5px; line-height:1.95}
   body.reading #sidebar{display:none}
-  #close-list{display:inline-block}
+  #sidebar header #close-list{display:inline-flex}
   body.reading #open-list{display:block; position:fixed; left:12px; top:9px; z-index:20;
     background:var(--btn); color:var(--fg); border:1px solid var(--line); border-radius:8px;
     padding:6px 10px; font-size:12px}
