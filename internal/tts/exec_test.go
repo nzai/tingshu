@@ -1,0 +1,95 @@
+package tts
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/nzai/tingshu/internal/config"
+)
+
+func fakeEngine(t *testing.T) *ExecEngine {
+	t.Helper()
+	script, err := filepath.Abs("testdata/fake-engine.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &ExecEngine{IDValue: "fake", Command: []string{"bash", script}}
+}
+
+func TestVoices(t *testing.T) {
+	e := fakeEngine(t)
+	voices, caps, err := e.Voices(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(voices) != 2 {
+		t.Fatalf("voices = %d, want 2", len(voices))
+	}
+	if voices[0].ID != "v1" || voices[1].Label != "丙丁" {
+		t.Fatalf("voices = %+v", voices)
+	}
+	if !caps.Boundaries {
+		t.Fatal("caps.Boundaries 应为 true")
+	}
+}
+
+func TestSynthSucceeds(t *testing.T) {
+	e := fakeEngine(t)
+	out := filepath.Join(t.TempDir(), "chunk.mp3")
+	res, err := e.Synth(context.Background(), Request{
+		Text: "第一句。第二句。", Voice: "v1", Rate: "+8%", OutPath: out,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Boundaries {
+		t.Fatal("result.Boundaries 应为 true")
+	}
+	if len(res.Events) != 2 || res.Events[1].OffsetMS != 500 {
+		t.Fatalf("events = %+v", res.Events)
+	}
+	if fi, err := os.Stat(out); err != nil || fi.Size() < 1000 {
+		t.Fatalf("音频没落盘且够大: %v %v", fi, err)
+	}
+}
+
+func TestSynthFailsOnExitCode(t *testing.T) {
+	e := fakeEngine(t)
+	_, err := e.Synth(context.Background(), Request{
+		Text: "x", Voice: "boom", OutPath: filepath.Join(t.TempDir(), "o.mp3"),
+	})
+	if err == nil {
+		t.Fatal("引擎退出码非 0 时应报错")
+	}
+}
+
+func TestSynthFailsOnEmptyAudio(t *testing.T) {
+	e := fakeEngine(t)
+	_, err := e.Synth(context.Background(), Request{
+		Text: "x", Voice: "silent", OutPath: filepath.Join(t.TempDir(), "o.mp3"),
+	})
+	if err == nil {
+		t.Fatal("0 字节音频应被视为失败（edge-tts 限流的典型表现）")
+	}
+}
+
+func TestBuildRegistry(t *testing.T) {
+	engines, err := Build(config.TTS{
+		DefaultEngine: "fake",
+		Engines: []config.Engine{
+			{ID: "fake", Type: "exec", Command: []string{"bash", "x.sh"}},
+			{ID: "remote", Type: "http", BaseURL: "http://127.0.0.1:1"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(engines) != 2 {
+		t.Fatalf("engines = %d", len(engines))
+	}
+	if _, err := Pick(engines, "nope"); err == nil {
+		t.Fatal("Pick 未知引擎应报错")
+	}
+}
