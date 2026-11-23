@@ -7,6 +7,9 @@ const state = {
 };
 const audio = state.audio;
 audio.preload = "auto";
+audio.setAttribute("playsinline", "");
+audio.hidden = true;
+document.body.appendChild(audio); // iOS 对脱离文档的 <audio> 更挑剔，挂到 DOM 上更稳
 
 const fmt = (sec) => {
   sec = Math.max(0, Math.floor(sec || 0));
