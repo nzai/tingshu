@@ -207,7 +207,16 @@ func truncateRunes(s string, n int) string {
 	return string(r[:n]) + "…"
 }
 
-// SyncQuality 判定段落高亮够不够可信：覆盖率 ≥ 70% 且最大连续空档 ≤ 3 段。
+const (
+	coverageFloor = 0.60
+	maxParaGap    = 3
+)
+
+// SyncQuality 判定段落高亮够不够可信。
+//
+// 阈值按真书 13 章的数据校准：覆盖率 58%~100% 都算正常（说书本来就会略过一些段），
+// 真正让人难受的是"文字长时间不动"，所以最大连续空档 ≤ 3 段是一票否决项，
+// 覆盖率只挡掉那种大段大段没被讲到的章节（< 60%）。
 func SyncQuality(spans []AlignSpan, paraCount, cueCount int) (ok bool, coverage float64, maxGap int) {
 	if paraCount <= 0 {
 		return false, 0, paraCount
@@ -241,7 +250,7 @@ func SyncQuality(spans []AlignSpan, paraCount, cueCount int) (ok bool, coverage 
 		}
 		i = j
 	}
-	return coverage >= 0.70 && maxGap <= 3, coverage, maxGap
+	return coverage >= coverageFloor && maxGap <= maxParaGap, coverage, maxGap
 }
 
 // normalizeSpans 把模型给的对齐结果收拾成"每句解说都有归属"：

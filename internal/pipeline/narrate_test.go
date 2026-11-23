@@ -194,3 +194,16 @@ func TestNarratePlacesFigureCaptionsInPlace(t *testing.T) {
 		t.Fatal("图注应该插在对应页之后")
 	}
 }
+
+func TestSyncQualityThresholdsFromRealData(t *testing.T) {
+	// 真书里"覆盖 62%、空档 2"的章节读起来是正常的，不该降级
+	var spans []AlignSpan
+	covered := []int{0, 1, 2, 6, 7, 8, 12, 13, 14, 15}
+	for _, p := range covered {
+		spans = append(spans, AlignSpan{CueStart: p, CueEnd: p, Para: p})
+	}
+	ok, cov, gap := SyncQuality(spans, 16, 20)
+	if !ok {
+		t.Fatalf("覆盖 %.0f%% 空档 %d 应算 ok", cov*100, gap)
+	}
+}
