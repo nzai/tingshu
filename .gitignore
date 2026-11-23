@@ -2,3 +2,6 @@
 .gomodcache/
 .superpowers/
 data/
+bin/
+data/
+config.yaml

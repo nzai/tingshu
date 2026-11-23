@@ -29,6 +29,7 @@ type SynthInput struct {
 	OutMP3     string
 	Workers    int
 	ChunkLimit int
+	Pronounce  map[string]string
 	FFmpeg     string
 	FFprobe    string
 }
@@ -160,7 +161,7 @@ func Synthesize(ctx context.Context, eng tts.Engine, in SynthInput) (SynthOutput
 			base := filepath.Join(in.WorkDir, fmt.Sprintf("chunk-%03d", i))
 			mp3 := base + ".mp3"
 			res, err := eng.Synth(ctx, tts.Request{
-				Text: ApplyPronounce(chunk, nil), Voice: in.Voice, Rate: in.Rate, OutPath: mp3,
+				Text: ApplyPronounce(chunk, in.Pronounce), Voice: in.Voice, Rate: in.Rate, OutPath: mp3,
 			})
 			if err != nil {
 				mu.Lock()
@@ -219,6 +220,13 @@ func Synthesize(ctx context.Context, eng tts.Engine, in SynthInput) (SynthOutput
 	if err != nil {
 		return SynthOutput{}, err
 	}
+
+	// 中间产物必须清掉：一本 400 分钟的书要堆出 2.6GB 的 wav/mp3 碎片。
+	for _, w := range wavs {
+		_ = os.Remove(w)
+		_ = os.Remove(strings.TrimSuffix(w, ".wav") + ".mp3")
+	}
+	_ = os.Remove(allWAV)
 
 	var cues []Cue
 	for _, r := range results {

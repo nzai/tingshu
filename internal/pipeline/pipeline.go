@@ -41,6 +41,20 @@ type Options struct {
 	PageRange   string
 }
 
+// EnsureChapters 只做"认章节"这一步：导入时用，不生成任何音频。
+// 懒生成模式下，导入只是登记，点开哪章才跑哪章。
+func EnsureChapters(ctx context.Context, deps Deps, bookDir, pageRange string) (int, error) {
+	meta, err := readBookJSON(bookDir)
+	if err != nil {
+		return 0, err
+	}
+	chapters, err := ensureChapters(ctx, deps, bookDir, Options{PageRange: pageRange}, meta)
+	if err != nil {
+		return 0, err
+	}
+	return len(chapters), nil
+}
+
 // Build 跑完一本书。
 func Build(ctx context.Context, deps Deps, bookDir string, opts Options) error {
 	meta, err := readBookJSON(bookDir)
@@ -81,7 +95,7 @@ func Build(ctx context.Context, deps Deps, bookDir string, opts Options) error {
 		return fmt.Errorf("有 %d 章失败：\n%s", len(failures), strings.Join(failures, "\n"))
 	}
 	report("done", len(chapters), 0, 0)
-	return nil
+	return writeTotal(bookDir, meta)
 }
 
 func readBookJSON(bookDir string) (*library.BookJSON, error) {
@@ -238,24 +252,33 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 		_ = os.WriteFile(scriptPath, []byte("TITLE: "+title+"\n\n"+body+"\n"), 0o644)
 	}
 
-	// 3) 对齐
+	// 3) 对齐（稿子没变就复用，别为了一次重合成再花一次对齐的钱）
 	report("aligning", ch.Num, 0, 0)
 	sentences := splitSentences(body)
-	spans, alignErr := Align(ctx, deps.LLM, paras, sentences)
-	sync := "ok"
-	if alignErr != nil {
-		spans = proportionalSpans(len(sentences), len(paras))
-		sync = "proportional"
-	} else {
-		if ok, _, _ := SyncQuality(spans, len(paras), len(sentences)); !ok {
+	alignPath := filepath.Join(chDir, "align.json")
+	alignKey := hashString(alignKeyFor(body, text))
+	spans := readSpans(alignPath)
+	sync := ch.Sync
+	if sync == "" {
+		sync = "ok"
+	}
+	if opts.From == "align" || !done.has("align", alignKey) || len(spans) == 0 {
+		var alignErr error
+		spans, alignErr = Align(ctx, deps.LLM, paras, sentences)
+		sync = "ok"
+		if alignErr != nil {
+			spans = proportionalSpans(len(sentences), len(paras))
+			sync = "proportional"
+		}
+		spans = normalizeSpans(spans, len(sentences), len(paras))
+		if ok, _, _ := SyncQuality(spans, len(paras), len(sentences)); !ok && sync == "ok" {
 			sync = "partial"
 		}
+		_ = WriteAlign(alignPath, spans)
+		if err := done.mark(chDir, "align", alignKey); err != nil {
+			return err
+		}
 	}
-	spans = normalizeSpans(spans, len(sentences), len(paras))
-	if ok, _, _ := SyncQuality(spans, len(paras), len(sentences)); !ok && sync == "ok" {
-		sync = "partial"
-	}
-	_ = WriteAlign(filepath.Join(chDir, "align.json"), spans)
 
 	// 4) 合成
 	report("synthesizing", ch.Num, 0, 0)
@@ -263,7 +286,7 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 	audioPath := filepath.Join(chDir, "audio.mp3")
 	cuesPath := filepath.Join(chDir, "cues.json")
 	var out SynthOutput
-	if done.has("tts", ttsKey) && fileExists(audioPath) && fileExists(cuesPath) {
+	if opts.From != "tts" && done.has("tts", ttsKey) && fileExists(audioPath) && fileExists(cuesPath) {
 		// 稿子和声音都没变：只重算对齐时不必再花四分钟合成
 		out.Cues = readCues(cuesPath)
 		out.TotalSeconds, _ = audio.Duration(ctx, deps.FFprobe, audioPath)
@@ -274,6 +297,7 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 	} else {
 		out, err = Synthesize(ctx, deps.TTS, SynthInput{
 			Text: body, Voice: meta.TTS.Voice, Rate: meta.TTS.Rate, WorkDir: chDir,
+			Pronounce: loadPronounce(bookDir),
 			OutMP3:     audioPath,
 			Workers:    deps.Workers,
 			ChunkLimit: 450,
@@ -352,6 +376,45 @@ func proportionalSpans(cues, paras int) []AlignSpan {
 		out = append(out, AlignSpan{CueStart: i, CueEnd: i, Para: para})
 	}
 	return out
+}
+
+// writeTotal 把全书时长回写进 book.json（侧栏要用）。
+func writeTotal(bookDir string, meta *library.BookJSON) error {
+	chapters, err := loadChapters(bookDir)
+	if err != nil {
+		return nil
+	}
+	total := 0.0
+	for _, ch := range chapters {
+		total += ch.DurationSeconds
+	}
+	meta.TotalSeconds = total
+	return writeJSON(filepath.Join(bookDir, "book.json"), meta)
+}
+
+// loadPronounce 读发音覆盖表（多音字补救）。没有文件就是空表。
+func loadPronounce(bookDir string) map[string]string {
+	raw, err := os.ReadFile(filepath.Join(bookDir, "pronounce.json"))
+	if err != nil {
+		return nil
+	}
+	var m map[string]string
+	if err := unmarshalJSON(raw, &m); err != nil {
+		return nil
+	}
+	return m
+}
+
+func alignKeyFor(body, text string) string { return body + "|" + text }
+
+func readSpans(p string) []AlignSpan {
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return nil
+	}
+	var spans []AlignSpan
+	_ = unmarshalJSON(raw, &spans)
+	return spans
 }
 
 func fileExists(p string) bool {

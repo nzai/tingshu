@@ -3,6 +3,10 @@ package pdf
 import (
 	"context"
 	"strings"
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/nzai/tingshu/internal/config"
@@ -89,5 +93,32 @@ func TestParagraphsCarryPageNumbers(t *testing.T) {
 	}
 	if !strings.Contains(paras[1].Text, "PAGE TWO") {
 		t.Fatalf("第二页正文: %q", paras[1].Text)
+	}
+}
+
+func TestExtractFiguresKeepsBothImagesOnSamePage(t *testing.T) {
+	r := NewRunner(config.Poppler{})
+	dir := t.TempDir()
+	figs, err := r.ExtractFigures(context.Background(), "testdata/two-figs.pdf", 1, 1, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(figs) != 2 {
+		t.Fatalf("同一页两张图都应抽出来，得到 %d 张: %+v", len(figs), figs)
+	}
+	if figs[0].File == figs[1].File {
+		t.Fatalf("两张图指向同一个文件: %s", figs[0].File)
+	}
+	sums := map[string]string{}
+	for _, f := range figs {
+		raw, err := os.ReadFile(filepath.Join(dir, f.File))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := fmt.Sprintf("%x", sha256.Sum256(raw))
+		if prev, ok := sums[sum]; ok {
+			t.Fatalf("%s 与 %s 内容相同（第二张图被第一张覆盖）", f.File, prev)
+		}
+		sums[sum] = f.File
 	}
 }

@@ -120,3 +120,25 @@ func TestApplyPronounce(t *testing.T) {
 		t.Fatal("标点被改了")
 	}
 }
+
+func TestSynthesizeCleansIntermediates(t *testing.T) {
+	dir := t.TempDir()
+	eng := &fakeSynth{events: true}
+	if _, err := Synthesize(context.Background(), eng, SynthInput{
+		Text: "甲。乙。", Voice: "v1", WorkDir: dir,
+		OutMP3: filepath.Join(dir, "final.mp3"), Workers: 1, ChunkLimit: 60,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if name == "final.mp3" {
+			continue
+		}
+		t.Fatalf("中间文件没清理: %s", name)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -129,5 +130,41 @@ func TestSynthTimesOutOnHungEngine(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("超时没生效，耗时 %v", elapsed)
+	}
+}
+
+func TestSynthConcurrentChunksReadTheirOwnRequest(t *testing.T) {
+	script, err := filepath.Abs("testdata/echo-engine.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &ExecEngine{IDValue: "echo", Command: []string{"bash", script}}
+	dir := t.TempDir()
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	got := map[string]string{}
+	for _, text := range []string{"block-A", "block-B"} {
+		wg.Add(1)
+		go func(text string) {
+			defer wg.Done()
+			res, err := e.Synth(context.Background(), Request{
+				Text: text, Voice: "v1", OutPath: filepath.Join(dir, text+".mp3"),
+			})
+			if err != nil {
+				t.Errorf("%s: %v", text, err)
+				return
+			}
+			mu.Lock()
+			got[text] = res.Events[0].Text
+			mu.Unlock()
+		}(text)
+	}
+	wg.Wait()
+
+	for req, echoed := range got {
+		if echoed != req {
+			t.Fatalf("块 %s 读到了别人的请求：回显 %q", req, echoed)
+		}
 	}
 }

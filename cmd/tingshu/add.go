@@ -10,7 +10,6 @@ import (
 
 	"github.com/nzai/tingshu/internal/config"
 	"github.com/nzai/tingshu/internal/library"
-	"github.com/nzai/tingshu/internal/llm"
 	"github.com/nzai/tingshu/internal/naming"
 	"github.com/nzai/tingshu/internal/pdf"
 	"github.com/nzai/tingshu/internal/pipeline"
@@ -95,7 +94,6 @@ func runAdd(cfgPath, pdfPath string, f *addFlags) error {
 		return err
 	}
 	deps := pipeline.Deps{
-		LLM:     llm.New(cfg.LLM),
 		PDF:     runner,
 		TTS:     engine,
 		Workers: cfg.TTS.Workers,
@@ -109,11 +107,12 @@ func runAdd(cfgPath, pdfPath string, f *addFlags) error {
 			}
 		},
 	}
-	fmt.Fprintf(os.Stderr, "开始：%s / %s\n", author, title)
-	if err := pipeline.Build(context.Background(), deps, bookDir, pipeline.Options{PageRange: f.pages}); err != nil {
+	fmt.Fprintf(os.Stderr, "导入：%s / %s\n", author, title)
+	n, err := pipeline.EnsureChapters(context.Background(), deps, bookDir, f.pages)
+	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "\n完成：%s\n", bookDir)
+	fmt.Fprintf(os.Stderr, "认出 %d 章，已登记；点开哪章才生成哪章（懒生成）：%s\n", n, bookDir)
 	return nil
 }
 

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -300,24 +301,33 @@ func (e *Extractor) ExtractFigures(ctx context.Context, path string, start, end 
 		return nil, err
 	}
 
-	var figs []RawFigure
+	// 整页抽一次，再按页内序号取文件。逐张调用 pdfimages 会让每次输出都从
+	// -000 开始，第二张图取到的是本页第一张（真书里 20 页出现过这个问题）。
+	byPage := map[int][]candidate{}
 	for _, c := range keep {
-		prefix := fmt.Sprintf("%s/fig-p%d-%d", outDir, c.page, c.num)
-		if _, err := run(ctx, e.cfg.Pdfimages, "-png", "-f", strconv.Itoa(c.page),
-			"-l", strconv.Itoa(c.page), path, prefix); err != nil {
-			continue
-		}
-		matches, _ := filepath.Glob(prefix + "*.png")
-		if len(matches) == 0 {
-			continue
-		}
-		figs = append(figs, RawFigure{
-			File:   filepath.Base(matches[0]),
-			Page:   c.page,
-			Width:  c.width,
-			Height: c.height,
-		})
+		byPage[c.page] = append(byPage[c.page], c)
 	}
+	var figs []RawFigure
+	for page, list := range byPage {
+		prefix := filepath.Join(outDir, fmt.Sprintf("fig-p%d", page))
+		if _, err := run(ctx, e.cfg.Pdfimages, "-png", "-f", strconv.Itoa(page),
+			"-l", strconv.Itoa(page), path, prefix); err != nil {
+			continue
+		}
+		for _, c := range list {
+			name := fmt.Sprintf("fig-p%d-%03d.png", page, c.num)
+			if _, err := os.Stat(filepath.Join(outDir, name)); err != nil {
+				continue
+			}
+			figs = append(figs, RawFigure{File: name, Page: page, Width: c.width, Height: c.height})
+		}
+	}
+	sort.Slice(figs, func(i, j int) bool {
+		if figs[i].Page != figs[j].Page {
+			return figs[i].Page < figs[j].Page
+		}
+		return figs[i].File < figs[j].File
+	})
 	return figs, nil
 }
 

@@ -141,3 +141,56 @@ func TestTextWithFiguresPlacesCaptionAtItsPage(t *testing.T) {
 		t.Fatalf("图注位置不对: %q", out)
 	}
 }
+
+func TestNarrateRejectsHalfSentence(t *testing.T) {
+	c := &fakeChatter{reply: "TITLE: 标题\n\n讲到这里就断在半句"}
+	_, body, err := Narrate(context.Background(), c, ChapterInput{Num: 1, TitleEN: "x", Text: "src"})
+	if err == nil {
+		t.Fatalf("结尾是半句必须报错，不能落盘（body=%q）", body)
+	}
+}
+
+type recordingChatter struct{ lastUser string }
+
+func (r *recordingChatter) Chat(_ context.Context, _, user string) (string, error) {
+	r.lastUser = user
+	return "TITLE: 标题\n\n正文。" , nil
+}
+
+func TestNarrateUsesRealBookTitleAndPages(t *testing.T) {
+	c := &recordingChatter{}
+	_, _, err := Narrate(context.Background(), c, ChapterInput{
+		Num: 3, TitleEN: "x", Text: "src", BookTitle: "某本别的书", Author: "某人",
+		PageFrom: 65, PageTo: 81,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(c.lastUser, "某本别的书") {
+		t.Fatalf("提示里没有真实书名: %q", c.lastUser[:80])
+	}
+	if strings.Contains(c.lastUser, "Trade Like a Stock Market Wizard") {
+		t.Fatal("书名不该写死成上一本书")
+	}
+	if !strings.Contains(c.lastUser, "65") || !strings.Contains(c.lastUser, "81") {
+		t.Fatalf("提示里没有真实页码: %q", c.lastUser[:120])
+	}
+}
+
+func TestNarratePlacesFigureCaptionsInPlace(t *testing.T) {
+	c := &recordingChatter{}
+	_, _, err := Narrate(context.Background(), c, ChapterInput{
+		Num: 1, TitleEN: "x", BookTitle: "B", Author: "A",
+		Paras:   []pdf.SourcePara{{Page: 1, Text: "第一页。"}, {Page: 2, Text: "第二页。"}},
+		Figures: []Figure{{Page: 2, Caption: "图上是一条均线。"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(c.lastUser, "图注：图上是一条均线。") {
+		t.Fatal("图注没进提示")
+	}
+	if strings.Index(c.lastUser, "第二页。") > strings.Index(c.lastUser, "图注：") {
+		t.Fatal("图注应该插在对应页之后")
+	}
+}

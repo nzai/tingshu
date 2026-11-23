@@ -47,3 +47,20 @@ func TestAddRefusesDuplicateBook(t *testing.T) {
 		t.Fatalf("code = %d, want 3", ee.code)
 	}
 }
+
+func TestAddOnlyRegistersChapters(t *testing.T) {
+	dataDir := t.TempDir()
+	// 这本书没有目录，会退化成"认不出章节"，正好验证导入不会去跑合成
+	err := runAdd(writeConfig(t, dataDir), miniPDF,
+		&addFlags{author: "A", title: "B", voice: "v1", rate: "+8%"})
+	if err == nil {
+		t.Fatal("没有目录的 PDF 应该报错要求 --pages")
+	}
+	bookDir := filepath.Join(dataDir, "library", "A", "B")
+	if _, statErr := os.Stat(filepath.Join(bookDir, "book.json")); statErr != nil {
+		t.Fatalf("登记信息应该已经写盘: %v", statErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(bookDir, "chapters")); statErr == nil {
+		t.Fatal("导入阶段不该产出章节")
+	}
+}

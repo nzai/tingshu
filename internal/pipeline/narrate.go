@@ -11,11 +11,15 @@ import (
 
 // ChapterInput 是写稿需要的全部输入。
 type ChapterInput struct {
-	Num     int
-	TitleEN string
-	Text    string
-	Paras   []pdf.SourcePara // 有页码的段落，用来把图注插到对的位置
-	Figures []Figure
+	Num       int
+	TitleEN   string
+	BookTitle string
+	Author    string
+	PageFrom  int
+	PageTo    int
+	Text      string
+	Paras     []pdf.SourcePara // 有页码的段落，用来把图注插到对的位置
+	Figures   []Figure
 }
 
 // Chatter 是对话能力（llm.Client 满足它）。
@@ -26,8 +30,17 @@ type Chatter interface {
 // Narrate 写一章的口播稿。被截断时返回空稿与错误，调用方不得落盘。
 func Narrate(ctx context.Context, c Chatter, in ChapterInput) (string, string, error) {
 	var b strings.Builder
-	fmt.Fprintf(&b, "这一章是《%s》，第 %d 章，原书第 %s 页起。目标字数：%d 字左右。\n\n",
-		"Trade Like a Stock Market Wizard", in.Num, pagesLabel(in), targetChars(in))
+	book := in.BookTitle
+	if book == "" {
+		book = "这本书"
+	}
+	if in.PageFrom > 0 {
+		fmt.Fprintf(&b, "这一段出自《%s》（作者 %s），第 %d 章《%s》，原书第 %d–%d 页。目标字数：%d 字左右。\n\n",
+			book, orUnknown(in.Author), in.Num, in.TitleEN, in.PageFrom, in.PageTo, targetChars(in))
+	} else {
+		fmt.Fprintf(&b, "这一段出自《%s》（作者 %s），第 %d 章《%s》。目标字数：%d 字左右。\n\n",
+			book, orUnknown(in.Author), in.Num, in.TitleEN, targetChars(in))
+	}
 
 	text := in.Text
 	if len(in.Paras) > 0 {
@@ -49,10 +62,36 @@ func Narrate(ctx context.Context, c Chatter, in ChapterInput) (string, string, e
 		return "", "", err
 	}
 	title, body := ParseScript(out)
+	if !looksLikeComplete(body) {
+		return "", "", fmt.Errorf("稿子结尾是半句话（%q），按截断处理，整章重来", lastChars(body, 12))
+	}
 	return title, body, nil
 }
 
-func pagesLabel(in ChapterInput) string { return fmt.Sprintf("%d", in.Num) }
+// looksLikeComplete 判断正文是不是以完整句子的标点收尾。
+// 模型有时会以 finish_reason=stop 却吐到一半停下，这种稿子绝不能进合成。
+func looksLikeComplete(body string) bool {
+	r := []rune(strings.TrimSpace(body))
+	if len(r) == 0 {
+		return false
+	}
+	return strings.ContainsRune("。！？…”）】」』\"'", r[len(r)-1])
+}
+
+func lastChars(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[len(r)-n:])
+}
+
+func orUnknown(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "未署名"
+	}
+	return s
+}
 
 func targetChars(in ChapterInput) int {
 	n := len([]rune(in.Text)) / 3

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -99,8 +100,10 @@ func (e *ExecEngine) synthOnce(ctx context.Context, req Request) (Result, error)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	dir := filepath.Dir(req.OutPath)
-	reqPath := filepath.Join(dir, "req.json")
+	// 请求文件必须按块唯一：同一个 WorkDir 下并发合成两个块时，
+	// 共用一个 req.json 会让后写的覆盖先写的，两块念成同一段（真书里发生过）。
+	reqPath := strings.TrimSuffix(req.OutPath, filepath.Ext(req.OutPath)) + ".req.json"
+	defer os.Remove(reqPath)
 	payload, err := json.Marshal(map[string]string{
 		"text": req.Text, "voice": req.Voice, "rate": req.Rate, "pitch": req.Pitch,
 	})
@@ -123,6 +126,7 @@ func (e *ExecEngine) synthOnce(ctx context.Context, req Request) (Result, error)
 	}
 
 	eventsPath := replaceExt(req.OutPath, ".events.json")
+	defer os.Remove(eventsPath)
 	var events []Event
 	if raw, err := os.ReadFile(eventsPath); err == nil {
 		if err := json.Unmarshal(raw, &events); err != nil {

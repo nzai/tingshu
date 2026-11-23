@@ -2,9 +2,11 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -148,5 +150,132 @@ func TestBuildStopsAtFailureAndResumes(t *testing.T) {
 	after, _ := os.Stat(done1)
 	if !after.ModTime().Equal(before.ModTime()) {
 		t.Fatal("第一章被重跑了（done.json 的 mtime 变了）")
+	}
+}
+
+type countingSynth struct{ calls int }
+
+func (c *countingSynth) ID() string { return "counting" }
+func (c *countingSynth) Voices(context.Context) ([]tts.Voice, tts.Caps, error) {
+	return []tts.Voice{{ID: "v1"}}, tts.Caps{}, nil
+}
+func (c *countingSynth) Synth(_ context.Context, req tts.Request) (tts.Result, error) {
+	c.calls++
+	raw, err := os.ReadFile("testdata/chunk.mp3")
+	if err != nil {
+		return tts.Result{}, err
+	}
+	if err := os.WriteFile(req.OutPath, raw, 0o644); err != nil {
+		return tts.Result{}, err
+	}
+	return tts.Result{AudioPath: req.OutPath, Boundaries: true,
+		Events: []tts.Event{{OffsetMS: 0, DurationMS: 500, Text: "甲。"}}}, nil
+}
+
+func TestBuildWritesTotalSeconds(t *testing.T) {
+	dir := newBook(t)
+	deps := Deps{LLM: fakeLLM{}, PDF: fakePDF{}, TTS: &countingSynth{}, Workers: 1}
+	if err := Build(context.Background(), deps, dir, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	var meta struct {
+		TotalSeconds float64 `json:"total_seconds"`
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, "book.json"))
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatal(err)
+	}
+	if meta.TotalSeconds <= 0 {
+		t.Fatalf("total_seconds = %v，应该在构建结束时回写", meta.TotalSeconds)
+	}
+}
+
+func TestRebuildFromTTSForcesResynthesis(t *testing.T) {
+	dir := newBook(t)
+	eng := &countingSynth{}
+	deps := Deps{LLM: fakeLLM{}, PDF: fakePDF{}, TTS: eng, Workers: 1}
+	if err := Build(context.Background(), deps, dir, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	first := eng.calls
+	if first == 0 {
+		t.Fatal("第一次应该合成过")
+	}
+	if err := Build(context.Background(), deps, dir, Options{From: "tts"}); err != nil {
+		t.Fatal(err)
+	}
+	if eng.calls == first {
+		t.Fatal("--from tts 必须强制重新合成，不能复用旧音频")
+	}
+}
+
+func TestBuildAppliesPronounceFile(t *testing.T) {
+	dir := newBook(t)
+	os.WriteFile(filepath.Join(dir, "pronounce.json"),
+		[]byte(`{"第一甲":"di yi jia"}`), 0o644)
+	eng := &capturingSynth{}
+	deps := Deps{LLM: fakeLLM{}, PDF: fakePDF{}, TTS: eng, Workers: 1}
+	if err := Build(context.Background(), deps, dir, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, txt := range eng.texts {
+		if strings.Contains(txt, "di yi jia") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("pronounce.json 没生效，合成收到的文本: %v", eng.texts[:1])
+	}
+}
+
+type capturingSynth struct{ texts []string }
+
+func (c *capturingSynth) ID() string { return "cap" }
+func (c *capturingSynth) Voices(context.Context) ([]tts.Voice, tts.Caps, error) {
+	return []tts.Voice{{ID: "v1"}}, tts.Caps{}, nil
+}
+func (c *capturingSynth) Synth(_ context.Context, req tts.Request) (tts.Result, error) {
+	c.texts = append(c.texts, req.Text)
+	raw, err := os.ReadFile("testdata/chunk.mp3")
+	if err != nil {
+		return tts.Result{}, err
+	}
+	if err := os.WriteFile(req.OutPath, raw, 0o644); err != nil {
+		return tts.Result{}, err
+	}
+	return tts.Result{AudioPath: req.OutPath, Boundaries: true,
+		Events: []tts.Event{{OffsetMS: 0, DurationMS: 500, Text: "甲。"}}}, nil
+}
+
+type countingLLM struct{ chats int }
+
+func (c *countingLLM) Chat(_ context.Context, _, user string) (string, error) {
+	c.chats++
+	if strings.Contains(user, "解说句") {
+		return `[{"cue_start":0,"cue_end":0,"para":0}]`, nil
+	}
+	return "TITLE: 标题\n\n甲。乙。", nil
+}
+func (c *countingLLM) Describe(context.Context, string, string, []byte) (string, error) {
+	return "图注", nil
+}
+
+func TestRebuildFromTTSReusesScriptAndAlignment(t *testing.T) {
+	dir := newBook(t)
+	c := &countingLLM{}
+	deps := Deps{LLM: c, PDF: fakePDF{}, TTS: &countingSynth{}, Workers: 1}
+	if err := Build(context.Background(), deps, dir, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	first := c.chats
+	if first == 0 {
+		t.Fatal("第一次应该调过模型")
+	}
+	if err := Build(context.Background(), deps, dir, Options{From: "tts"}); err != nil {
+		t.Fatal(err)
+	}
+	if c.chats != first {
+		t.Fatalf("只重合成时不该再调模型：%d -> %d", first, c.chats)
 	}
 }
