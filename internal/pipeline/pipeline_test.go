@@ -123,8 +123,8 @@ func TestBuildStopsAtFailureAndResumes(t *testing.T) {
 	}
 
 	state, _ := LoadState(dir)
-	if state.Chapter != 2 {
-		t.Fatalf("state.chapter = %d, want 2", state.Chapter)
+	if state.Phase != "failed" {
+		t.Fatalf("phase = %q, want failed", state.Phase)
 	}
 	done1 := filepath.Join(dir, "chapters", "01", "done.json")
 	if _, err := os.Stat(done1); err != nil {

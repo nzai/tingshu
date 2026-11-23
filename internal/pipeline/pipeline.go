@@ -62,15 +62,23 @@ func Build(ctx context.Context, deps Deps, bookDir string, opts Options) error {
 		}
 	}
 
+	// 一章失败不拖累其他章：记下来继续跑，最后统一报错。
+	// 一本书要跑一两个小时，为一个坏章节丢掉其余成果不划算。
+	var failures []string
 	for _, ch := range chapters {
 		if opts.OnlyChapter > 0 && ch.Num != opts.OnlyChapter {
 			continue
 		}
 		if err := runChapter(ctx, deps, bookDir, meta, ch, opts, report); err != nil {
+			failures = append(failures, fmt.Sprintf("第 %d 章: %v", ch.Num, err))
 			state.Err = err.Error()
 			_ = SaveState(bookDir, state)
-			return fmt.Errorf("第 %d 章: %w", ch.Num, err)
 		}
+	}
+	if len(failures) > 0 {
+		state.Phase = "failed"
+		_ = SaveState(bookDir, state)
+		return fmt.Errorf("有 %d 章失败：\n%s", len(failures), strings.Join(failures, "\n"))
 	}
 	report("done", len(chapters), 0, 0)
 	return nil

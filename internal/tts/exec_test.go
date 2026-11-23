@@ -93,3 +93,20 @@ func TestBuildRegistry(t *testing.T) {
 		t.Fatal("Pick 未知引擎应报错")
 	}
 }
+
+func TestSynthRetriesTransientFailures(t *testing.T) {
+	script, err := filepath.Abs("testdata/flaky-engine.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FLAKY_COUNTER", filepath.Join(t.TempDir(), "count"))
+	e := &ExecEngine{IDValue: "flaky", Command: []string{"bash", script}}
+	out := filepath.Join(t.TempDir(), "o.mp3")
+	res, err := e.Synth(context.Background(), Request{Text: "x", Voice: "v1", OutPath: out})
+	if err != nil {
+		t.Fatalf("引擎层应该重试掉瞬时失败: %v", err)
+	}
+	if len(res.Events) != 1 {
+		t.Fatalf("events = %+v", res.Events)
+	}
+}

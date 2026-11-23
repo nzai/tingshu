@@ -8,6 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
+)
+
+const (
+	synthAttempts = 4
+	synthBackoff  = 1500 * time.Millisecond
 )
 
 // ExecEngine 通过子进程协议驱动任意可执行文件：
@@ -42,8 +48,28 @@ func (e *ExecEngine) Voices(ctx context.Context) ([]Voice, Caps, error) {
 	return reply.Voices, Caps{Boundaries: reply.Boundaries, Rates: reply.Rates}, nil
 }
 
-// Synth 跑 `--synth`，校验音频非空。
+// Synth 跑 `--synth`，校验音频非空，并对瞬时失败（限流、空响应）重试。
 func (e *ExecEngine) Synth(ctx context.Context, req Request) (Result, error) {
+	var lastErr error
+	for attempt := 1; attempt <= synthAttempts; attempt++ {
+		res, err := e.synthOnce(ctx, req)
+		if err == nil {
+			return res, nil
+		}
+		lastErr = err
+		if attempt == synthAttempts {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return Result{}, ctx.Err()
+		case <-time.After(time.Duration(attempt) * synthBackoff):
+		}
+	}
+	return Result{}, lastErr
+}
+
+func (e *ExecEngine) synthOnce(ctx context.Context, req Request) (Result, error) {
 	dir := filepath.Dir(req.OutPath)
 	reqPath := filepath.Join(dir, "req.json")
 	payload, err := json.Marshal(map[string]string{
