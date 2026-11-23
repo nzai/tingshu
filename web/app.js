@@ -310,7 +310,8 @@ function render() {
     const btn = document.createElement("button");
     btn.className = "cue-play";
     btn.type = "button";
-    btn.textContent = "▶";
+    // 用几何三角形而不是 ▶ 字形：字体里这个字符左右留白不对称，放在圆里总偏
+    btn.innerHTML = '<svg width="7" height="8" viewBox="0 0 7 8" aria-hidden="true"><path d="M0.6 0.4 6.6 4 0.6 7.6Z" fill="currentColor"/></svg>';
     btn.title = `从 ${fmt(c.s)} 开始播`;
     btn.setAttribute("aria-label", `从 ${fmt(c.s)} 开始播`);
     btn.addEventListener("click", (e) => { e.stopPropagation(); playFrom(i); });

@@ -102,6 +102,7 @@ body{
   opacity:0; pointer-events:none; transition:opacity .12s, transform .12s}
 #reader p:hover .cue-play,
 #reader p .cue-play:focus-visible{opacity:1; pointer-events:auto}
+#reader p .cue-play svg{display:block; margin-left:1px}
 #reader p .cue-play:hover{transform:scale(1.08); border-color:var(--accent); color:var(--accent)}
 #reader p.on{color:var(--fg); background:var(--hl); box-shadow:0 0 0 7px var(--hl)}
 #reader figure{margin:1.4em 0}
