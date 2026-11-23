@@ -109,6 +109,7 @@ function renderEmpty(lib) {
         <li>点左侧任意一章开始听。没生成过的章会先排队生成，一章通常几分钟。</li>
         <li>正文会跟着声音逐句高亮；右上角「看原文」切到英文原书，书里的图会出现在对应位置。</li>
         <li>进度条可拖动，−15/+15 微调；关掉页面再回来，会从上次停下的地方继续。</li>
+        <li>想跳到某一句：鼠标移到那行左边会冒出 ▶，点它就从这句开始播（手机上直接点那句）。</li>
         <li>想加书：点「＋ 导入」传一本 PDF，认出章节后按需生成。</li>
         <li>手机上选中章节后侧栏会收起，点左上角「目录」再展开。</li>
       </ul>
@@ -304,7 +305,21 @@ function render() {
   state.cues.forEach((c, i) => {
     const p = document.createElement("p");
     p.dataset.cue = i;
-    p.textContent = c.t;
+
+    // 行首的"从这句开始播"按钮：桌面悬停出现，手机点句子本身也能跳
+    const btn = document.createElement("button");
+    btn.className = "cue-play";
+    btn.type = "button";
+    btn.textContent = "▶";
+    btn.title = `从 ${fmt(c.s)} 开始播`;
+    btn.setAttribute("aria-label", `从 ${fmt(c.s)} 开始播`);
+    btn.addEventListener("click", (e) => { e.stopPropagation(); playFrom(i); });
+
+    p.appendChild(btn);
+    p.appendChild(document.createTextNode(c.t));
+    if (window.matchMedia("(hover: none)").matches) {
+      p.addEventListener("click", () => playFrom(i)); // 手机上点句子即跳转
+    }
     reader.appendChild(p);
     const para = state.figsByCueEnd.get(i);
     if (para !== undefined) {
@@ -355,6 +370,19 @@ function paraAt(t) {
   let found = -1;
   for (const r of state.ranges) { if (t >= r.start) found = r.para; else break; }
   return found;
+}
+
+// 从某一句开始播：拖动条找不到的位置，在正文里点一下就到
+function playFrom(index) {
+  const cue = state.cues[index];
+  if (!cue) return;
+  if (!audio.src) return;
+  audio.currentTime = cue.s;
+  const p = audio.play();
+  if (p) p.catch(() => {});
+  state.follow = true;
+  highlight(state.view === "source" ? "para" : "cue", index);
+  $("#subtitle").textContent = cue.t;
 }
 
 function highlight(kind, idx) {
