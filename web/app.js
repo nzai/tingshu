@@ -117,6 +117,7 @@ async function startBuild(book, num, btn) {
     if (!st.done) { setTimeout(poll, 2000); return; }
     if (st.err) { btn.title = st.err; return; }
     await loadLibrary();
+    openChapter(book, num, document.querySelector(`#tree .ch[data-book="${CSS.escape(book)}"][data-num="${num}"]`));
   };
   setTimeout(poll, 1500);
 }
@@ -127,6 +128,13 @@ async function openChapter(book, num, btn) {
   Object.assign(state, { book, num, active: -1, follow: true });
 
   const q = `book=${encodeURIComponent(book)}&n=${num}`;
+
+  // 选中章节就开播：必须在点击手势里同步调用 play()，
+  // iOS Safari 不接受"await 之后"再播（会当成自动播放拦截）。
+  audio.src = `/api/audio?${q}`;
+  audio.load();
+  const started = audio.play();
+
   const data = await (await fetch(`/api/chapter?${q}`)).json();
   state.cues = data.cues || [];
   state.paras = data.source || [];
@@ -147,15 +155,17 @@ async function openChapter(book, num, btn) {
   ].filter(Boolean).join(" · ");
 
   render();
-  // 没选章节时不显示播放器；选了才出现
   $("#player").hidden = false;
   $("#view").hidden = false;
   if (window.innerWidth <= 760) document.body.classList.add("reading");
-  audio.src = `/api/audio?${q}`;
-  audio.load();
   state.resumeAt = Number(localStorage.getItem(`pos:${book}:${num}`) || 0);
   $("#subtitle").textContent = "—";
   updateClock();
+  if (started) {
+    started.catch(() => {
+      $("#subtitle").textContent = "这一章还没有音频，点章节会先生成";
+    });
+  }
 }
 
 function render() {
