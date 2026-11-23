@@ -28,6 +28,7 @@ type RawFigure struct {
 // Runner 是流水线需要的那几个能力。
 type Runner interface {
 	PageCount(ctx context.Context, path string) (int, error)
+	Pages(ctx context.Context, path string, start, end int) ([]string, error)
 	Text(ctx context.Context, path string, start, end int) (string, error)
 	ExtractFigures(ctx context.Context, path string, start, end int, outDir string) ([]RawFigure, error)
 }
@@ -154,6 +155,19 @@ func (e *Extractor) PageCount(ctx context.Context, path string) (int, error) {
 		}
 	}
 	return 0, fmt.Errorf("pdfinfo 输出里没有 Pages")
+}
+
+// Pages 返回每页的原始文本（未清洗），供章节识别用。
+func (e *Extractor) Pages(ctx context.Context, path string, start, end int) ([]string, error) {
+	var out []string
+	for p := start; p <= end; p++ {
+		raw, err := run(ctx, e.cfg.Pdftotext, "-f", strconv.Itoa(p), "-l", strconv.Itoa(p), "-layout", path, "-")
+		if err != nil {
+			return nil, fmt.Errorf("抽第 %d 页: %w", p, err)
+		}
+		out = append(out, raw)
+	}
+	return out, nil
 }
 
 // Text 抽 [start, end] 闭区间页的正文。
