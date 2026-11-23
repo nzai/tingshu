@@ -26,7 +26,7 @@ body{
 #tree .ch.active{background:var(--hl); color:var(--fg)}
 #tree .ch .dur{color:#5f6673; font-size:11px; margin-left:6px}
 #tree .ch.pending .dur::after{content:" · 待生成"; color:#8a7a3a}
-#stage{display:flex; flex-direction:column; min-width:0; overflow:hidden}
+#stage{display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden}
 #titlebar{padding:14px 28px; border-bottom:1px solid var(--line); display:flex; gap:14px; align-items:baseline}
 #titlebar h2{margin:0; font-size:16px; font-weight:600}
 #chapter-meta{color:var(--dim); font-size:12px; flex:1}
@@ -50,14 +50,20 @@ body{
 #open-list{display:none}
 
 @media (max-width:760px){
-  body{grid-template-columns:1fr; grid-template-rows:auto 1fr}
-  #sidebar{max-height:42vh; min-height:0}
+  /* 手机上不能再用两行网格：侧栏一隐藏，#stage 会落到 auto 高度那一行，
+     内容把整页顶高，播放器就被挤到屏幕外面去了（Safari 实测）。
+     改成纵向 flex，正文区自己滚动，播放器永远贴底。 */
+  body{display:flex; flex-direction:column; height:100vh; height:100dvh; overflow:hidden}
+  #sidebar{flex:0 0 auto; max-height:42vh; min-height:0}
   #tree{flex:1; min-height:0; overflow:auto}
-  #reader{padding:16px 16px 34vh}
+  #stage{flex:1 1 auto; min-height:0}
+  #reader{flex:1 1 auto; min-height:0; overflow:auto; padding:16px 16px 20px}
+  #player{flex:0 0 auto; padding-bottom:calc(14px + env(safe-area-inset-bottom))}
   #titlebar{padding:10px 14px}
 
   /* 选中章节后收起目录，把屏幕让给正文；左上角留一个"目录"按钮回来 */
   body.reading #sidebar{display:none}
+  body.reading #stage{flex:1 1 auto}
   body.reading #open-list{display:block; position:fixed; left:12px; top:10px; z-index:20;
     background:#232836; color:var(--fg); border:1px solid var(--line); border-radius:8px;
     padding:6px 10px; font-size:12px}
