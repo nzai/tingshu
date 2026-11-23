@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/nzai/tingshu/internal/config"
 )
@@ -108,5 +109,25 @@ func TestSynthRetriesTransientFailures(t *testing.T) {
 	}
 	if len(res.Events) != 1 {
 		t.Fatalf("events = %+v", res.Events)
+	}
+}
+
+func TestSynthTimesOutOnHungEngine(t *testing.T) {
+	script, err := filepath.Abs("testdata/hang-engine.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &ExecEngine{
+		IDValue: "hang", Command: []string{"bash", script},
+		Attempts: 2, Backoff: 10 * time.Millisecond, Timeout: 150 * time.Millisecond,
+	}
+	start := time.Now()
+	_, err = e.Synth(context.Background(), Request{Text: "x", Voice: "v1",
+		OutPath: filepath.Join(t.TempDir(), "o.mp3")})
+	if err == nil {
+		t.Fatal("卡死的引擎必须超时报错，不能无限等待")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("超时没生效，耗时 %v", elapsed)
 	}
 }

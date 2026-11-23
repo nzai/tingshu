@@ -14,6 +14,7 @@ import (
 const (
 	synthAttempts = 4
 	synthBackoff  = 1500 * time.Millisecond
+	synthTimeout  = 180 * time.Second
 )
 
 // ExecEngine 通过子进程协议驱动任意可执行文件：
@@ -23,6 +24,26 @@ const (
 type ExecEngine struct {
 	IDValue string
 	Command []string
+
+	// 下面三个留空则用默认值；测试里会调小。
+	Attempts int
+	Backoff  time.Duration
+	Timeout  time.Duration
+}
+
+func (e *ExecEngine) attempts() int {
+	if e.Attempts > 0 {
+		return e.Attempts
+	}
+	return synthAttempts
+}
+
+func (e *ExecEngine) backoff(attempt int) time.Duration {
+	base := e.Backoff
+	if base <= 0 {
+		base = synthBackoff
+	}
+	return time.Duration(attempt) * base
 }
 
 // ID 返回引擎标识。
@@ -51,25 +72,33 @@ func (e *ExecEngine) Voices(ctx context.Context) ([]Voice, Caps, error) {
 // Synth 跑 `--synth`，校验音频非空，并对瞬时失败（限流、空响应）重试。
 func (e *ExecEngine) Synth(ctx context.Context, req Request) (Result, error) {
 	var lastErr error
-	for attempt := 1; attempt <= synthAttempts; attempt++ {
+	for attempt := 1; attempt <= e.attempts(); attempt++ {
 		res, err := e.synthOnce(ctx, req)
 		if err == nil {
 			return res, nil
 		}
 		lastErr = err
-		if attempt == synthAttempts {
+		if attempt == e.attempts() {
 			break
 		}
 		select {
 		case <-ctx.Done():
 			return Result{}, ctx.Err()
-		case <-time.After(time.Duration(attempt) * synthBackoff):
+		case <-time.After(e.backoff(attempt)):
 		}
 	}
 	return Result{}, lastErr
 }
 
 func (e *ExecEngine) synthOnce(ctx context.Context, req Request) (Result, error) {
+	// 单块超时：edge-tts 的 websocket 偶发卡死会挂住整个构建，实测挂过 13 分钟。
+	timeout := e.Timeout
+	if timeout <= 0 {
+		timeout = synthTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
 	dir := filepath.Dir(req.OutPath)
 	reqPath := filepath.Join(dir, "req.json")
 	payload, err := json.Marshal(map[string]string{
@@ -113,6 +142,8 @@ func runCapture(ctx context.Context, cmdline []string, args ...string) ([]byte, 
 	}
 	full := append(append([]string{}, cmdline[1:]...), args...)
 	cmd := exec.CommandContext(ctx, cmdline[0], full...)
+	// 超时被杀时，孙进程可能还攥着管道；到点强制关掉，否则 Wait 会一直挂着。
+	cmd.WaitDelay = 2 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
