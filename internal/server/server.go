@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -26,7 +27,7 @@ type Server struct {
 // New 建服务。
 func New(cfg *config.Config, auth *Authenticator, web fs.FS, deps pipeline.Deps) *Server {
 	s := &Server{cfg: cfg, auth: auth, web: web, ext: pdf.NewRunner(cfg.Poppler), deps: deps}
-	s.jobs = NewJobs(deps, s.runBuild)
+	s.jobs = NewJobs(deps, filepath.Join(cfg.DataDir, "jobs"), s.runBuild)
 	return s
 }
 

@@ -110,13 +110,14 @@ func readBookJSON(bookDir string) (*library.BookJSON, error) {
 	return &meta, nil
 }
 
-// ensureChapters 读已有章节目录；没有就现识别一次并落盘。
+// ensureChapters 读已有章节目录；没有（或指定的章缺了）就现识别一次并补齐。
+// 只创建缺的目录，不覆盖已有的产物。
 func ensureChapters(ctx context.Context, deps Deps, bookDir string, opts Options, meta *library.BookJSON) ([]library.ChapterMeta, error) {
 	list, err := loadChapters(bookDir)
 	if err != nil {
 		return nil, err
 	}
-	if len(list) > 0 {
+	if len(list) > 0 && !missingChapter(list, opts.OnlyChapter) {
 		return list, nil
 	}
 
@@ -141,6 +142,9 @@ func ensureChapters(ctx context.Context, deps Deps, bookDir string, opts Options
 	}
 	for _, r := range ranges {
 		dir := filepath.Join(bookDir, "chapters", library.ChapterDirName(r.Num))
+		if _, statErr := os.Stat(dir); statErr == nil {
+			continue
+		}
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
@@ -151,7 +155,27 @@ func ensureChapters(ctx context.Context, deps Deps, bookDir string, opts Options
 			return nil, err
 		}
 	}
-	return loadChapters(bookDir)
+	out, err := loadChapters(bookDir)
+	if err != nil {
+		return nil, err
+	}
+	if missingChapter(out, opts.OnlyChapter) {
+		return nil, fmt.Errorf("第 %d 章不存在（这本书只有 %d 章）", opts.OnlyChapter, len(out))
+	}
+	return out, nil
+}
+
+// missingChapter 判断指定的章是否不在列表里（want <= 0 表示不指定）。
+func missingChapter(list []library.ChapterMeta, want int) bool {
+	if want <= 0 {
+		return false
+	}
+	for _, ch := range list {
+		if ch.Num == want {
+			return false
+		}
+	}
+	return true
 }
 
 func loadChapters(bookDir string) ([]library.ChapterMeta, error) {
