@@ -48,6 +48,7 @@ body{
 #clock{color:var(--dim); font-size:12px; font-variant-numeric:tabular-nums; min-width:96px; text-align:right}
 .hint{color:var(--dim); font-size:13px; padding:8px 10px}
 #open-list{display:none}
+#close-list{display:none}
 
 @media (max-width:760px){
   /* 手机上不能再用两行网格：侧栏一隐藏，#stage 会落到 auto 高度那一行，
@@ -64,6 +65,8 @@ body{
   /* 选中章节后收起目录，把屏幕让给正文；左上角留一个"目录"按钮回来 */
   body.reading #sidebar{display:none}
   body.reading #stage{flex:1 1 auto}
+  /* 手机上目录是抽屉：选中章节自动收起，"收起"按钮或左上角"目录"都能开合 */
+  #close-list{display:inline-block}
   body.reading #open-list{display:block; position:fixed; left:12px; top:10px; z-index:20;
     background:#232836; color:var(--fg); border:1px solid var(--line); border-radius:8px;
     padding:6px 10px; font-size:12px}
@@ -76,3 +79,17 @@ body{
 #import .row{display:flex; gap:8px}
 #import button{flex:1; background:#232836; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:7px; cursor:pointer; font-size:13px}
 #tree .ch .build{color:#c9a227}
+
+.empty{max-width:640px; margin:6vh auto 0; padding:0 4px}
+.empty h3{font-size:18px; margin:0 0 18px; color:var(--fg)}
+.empty .stats{display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:22px}
+.empty .stats div{background:var(--bg2); border:1px solid var(--line); border-radius:10px; padding:12px 10px; text-align:center}
+.empty .stats b{display:block; font-size:20px; color:var(--accent); font-variant-numeric:tabular-nums}
+.empty .stats span{display:block; font-size:11px; color:var(--dim); margin-top:4px}
+.empty .tips{margin:0; padding-left:18px; color:var(--dim); font-size:13px; line-height:2}
+.empty .tips li::marker{color:#3d4454}
+@media (max-width:760px){
+  .empty{margin-top:12px}
+  .empty .stats{grid-template-columns:repeat(2,1fr)}
+  .empty .tips{font-size:12.5px; line-height:1.9}
+}

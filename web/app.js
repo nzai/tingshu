@@ -41,6 +41,7 @@ async function loadLibrary() {
       return;
     }
     tree.innerHTML = "";
+    renderEmpty(lib);
     for (const a of lib.authors) {
       const ad = document.createElement("details");
       ad.open = true;
@@ -66,6 +67,39 @@ async function loadLibrary() {
   } catch (e) {
     tree.innerHTML = `<p class="hint">扫描失败：${esc(e)}</p>`;
   }
+}
+
+// 没选章节时的欢迎页：用法提示 + 书库统计
+function renderEmpty(lib) {
+  if (state.num) return;
+  let books = 0, chapters = 0, ready = 0, seconds = 0;
+  for (const a of lib.authors) {
+    for (const b of a.books) {
+      books++;
+      chapters += b.chapters.length;
+      for (const c of b.chapters) {
+        if (c.ready) { ready++; seconds += c.seconds || 0; }
+      }
+    }
+  }
+  const hours = Math.floor(seconds / 3600), mins = Math.round((seconds % 3600) / 60);
+  $("#reader").innerHTML = `
+    <div class="empty">
+      <h3>选一章开始</h3>
+      <div class="stats">
+        <div><b>${books}</b><span>本书</span></div>
+        <div><b>${chapters}</b><span>章</span></div>
+        <div><b>${ready}</b><span>章可听</span></div>
+        <div><b>${hours ? hours + " 小时 " : ""}${mins}</b><span>分钟音频</span></div>
+      </div>
+      <ul class="tips">
+        <li>点左侧任意一章开始听。没生成过的章会先排队生成，一章通常几分钟。</li>
+        <li>正文会跟着声音逐句高亮；右上角「看原文」切到英文原书，书里的图会出现在对应位置。</li>
+        <li>进度条可拖动，−15/+15 微调；关掉页面再回来，会从上次停下的地方继续。</li>
+        <li>想加书：点「＋ 导入」传一本 PDF，认出章节后按需生成。</li>
+        <li>手机上选中章节后侧栏会收起，点左上角「目录」再展开。</li>
+      </ul>
+    </div>`;
 }
 
 async function startBuild(book, num, btn) {
@@ -245,7 +279,8 @@ $("#import").onsubmit = async (e) => {
   $("#import").hidden = true;
   await loadLibrary();
 };
-$("#open-list").onclick = () => document.body.classList.remove("reading");
+$("#open-list").onclick = () => document.body.classList.toggle("reading");
+$("#close-list").onclick = () => document.body.classList.add("reading");
 $("#view").onclick = () => {
   state.view = state.view === "source" ? "narration" : "source";
   state.active = -1;
