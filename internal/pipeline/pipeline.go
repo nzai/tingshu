@@ -258,6 +258,11 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 	_ = cache.Save(bookDir)
 	paras := splitParagraphs(text)
 	_ = writeJSON(filepath.Join(chDir, "source.json"), buildSource(sourceParas, figs))
+	if opts.From == "figures" {
+		// 只重抽图表：供"图没出来"这类问题单独修复，不动稿子和音频
+		report("done", ch.Num, 0, 0)
+		return nil
+	}
 
 	// 2) 写稿（已有稿子且不是从 narrate 重跑，就直接复用，别白花一次模型调用）
 	report("narrating", ch.Num, 0, 0)

@@ -27,7 +27,7 @@ func newRebuildCmd(cfgPath *string) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&bookID, "book", "", "书的 id：<作者>/<书名>")
 	cmd.Flags().IntVar(&chapter, "chapter", 0, "只跑这一章")
-	cmd.Flags().StringVar(&from, "from", "", "从哪一步重跑：extract/narrate/align/tts")
+	cmd.Flags().StringVar(&from, "from", "", "从哪一步重跑：figures/narrate/align/tts")
 	return cmd
 }
 

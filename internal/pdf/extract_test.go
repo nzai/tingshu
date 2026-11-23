@@ -122,3 +122,20 @@ func TestExtractFiguresKeepsBothImagesOnSamePage(t *testing.T) {
 		sums[sum] = f.File
 	}
 }
+
+func TestExtractFiguresMapsPageLocalOrder(t *testing.T) {
+	// pdfimages -list 的序号是全书全局的（第 2 页是 1、2），
+	// 但 -f/-l 单页抽取时文件编号从 000 重新开始。按全局号取文件会漏图。
+	r := NewRunner(config.Poppler{})
+	dir := t.TempDir()
+	figs, err := r.ExtractFigures(context.Background(), "testdata/multi-figs.pdf", 2, 2, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(figs) != 2 {
+		t.Fatalf("第 2 页有两张图，抽到 %d 张: %+v", len(figs), figs)
+	}
+	if figs[0].File == figs[1].File {
+		t.Fatalf("两张图指向同一文件: %s", figs[0].File)
+	}
+}

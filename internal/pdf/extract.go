@@ -301,25 +301,30 @@ func (e *Extractor) ExtractFigures(ctx context.Context, path string, start, end 
 		return nil, err
 	}
 
-	// 整页抽一次，再按页内序号取文件。逐张调用 pdfimages 会让每次输出都从
-	// -000 开始，第二张图取到的是本页第一张（真书里 20 页出现过这个问题）。
+	// 整页抽一次。注意：pdfimages -list 的序号是全书全局的，
+	// 而 -f/-l 单页抽取时文件从 000 重新编号——所以要按"该页第几张"去对，
+	// 不能拿全局序号当文件名（早期版本就是这么漏了全书一半的图）。
 	byPage := map[int][]candidate{}
 	for _, c := range keep {
 		byPage[c.page] = append(byPage[c.page], c)
 	}
 	var figs []RawFigure
 	for page, list := range byPage {
+		sort.Slice(list, func(i, j int) bool { return list[i].num < list[j].num })
 		prefix := filepath.Join(outDir, fmt.Sprintf("fig-p%d", page))
 		if _, err := run(ctx, e.cfg.Pdfimages, "-png", "-f", strconv.Itoa(page),
 			"-l", strconv.Itoa(page), path, prefix); err != nil {
 			continue
 		}
-		for _, c := range list {
-			name := fmt.Sprintf("fig-p%d-%03d.png", page, c.num)
-			if _, err := os.Stat(filepath.Join(outDir, name)); err != nil {
-				continue
+		matches, _ := filepath.Glob(prefix + "-*.png")
+		sort.Strings(matches)
+		for i, c := range list {
+			if i >= len(matches) {
+				break
 			}
-			figs = append(figs, RawFigure{File: name, Page: page, Width: c.width, Height: c.height})
+			figs = append(figs, RawFigure{
+				File: filepath.Base(matches[i]), Page: page, Width: c.width, Height: c.height,
+			})
 		}
 	}
 	sort.Slice(figs, func(i, j int) bool {

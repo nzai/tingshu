@@ -60,7 +60,9 @@ body{
   background:transparent; color:var(--dim); border:1px solid var(--line); border-radius:7px;
   padding:5px 9px; font-size:12px; cursor:pointer; line-height:1;
   display:inline-flex; align-items:center; gap:4px; height:28px; white-space:nowrap;
+  flex:0 0 auto;
 }
+#sidebar header button span{white-space:nowrap}
 #sidebar header .tools button{flex:1; justify-content:center}
 #sidebar header button:hover{color:var(--fg); border-color:var(--accent)}
 #sidebar header #theme-btn{display:grid; place-items:center; padding:5px 8px; color:var(--dim)}
