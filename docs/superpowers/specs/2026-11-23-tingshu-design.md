@@ -25,6 +25,7 @@
 - 扫描版 PDF 的 OCR。
 - 原生 App。
 - 网页上改稿、单章重生成（第一版只在命令行重跑，但支持按章、按步骤重跑）。
+- 网页上配置新引擎（加引擎 = 改 `config.yaml` 加一段，重启生效；上传时只是选用已注册的引擎）。
 
 ## 反目标（做出来也算失败）
 
@@ -54,13 +55,15 @@
 
 ### 2. 音频与 TTS
 
+TTS 不是一个被写死的步骤，而是一个**可拔插的部件**（详见下面"TTS 部件"一节）。Edge 只是第一个实现。
+
 | 方案 | 取舍 |
 | --- | --- |
-| `exec` 调 `edge-tts` CLI 合成 | 已在生产验证过 13 章/4 小时；拿到 `SentenceBoundary` 要自己解析 SRT（CLI 的 `--write-subtitles` 只给行级，需改用 Python API 或解析 stderr 事件）。**选这个** |
-| Go 自己实现 Edge 的 WebSocket 协议 | 能彻底摆脱 python，但要自己处理二进制帧、句边界事件、重连；这是第二版的事 |
-| 换云 TTS（Azure/火山） | 声音选择更多，但有 key、有账单、有配额 |
+| 引擎走统一的**子进程协议**，Edge 是其中一个实现 | 加新引擎 = 丢一个可执行文件 + 一段配置，不用改 Go；任何语言都能写。**选这个** |
+| Go 直接 `import` 各家 SDK | 每加一家都要改代码、重新编译，和"可替换"背道而驰 |
+| Go plugin / Wasm | 跨版本脆弱，收益不抵成本 |
 
-v1 采用：**`exec` 一个内嵌的 python 小脚本**（`tools/tts.py`），它用 `edge_tts.Communicate.stream()` 逐句吐 `SentenceBoundary` 与音频块，Go 只读它的 JSON 行输出。这样时间戳是精确的，且不依赖 SRT 的合并逻辑。
+Edge 实现仍走 python（`tools/edge_bridge.py`，用 `edge_tts.Communicate.stream()` 拿逐句 `SentenceBoundary`）——它是协议的第一个实现，也顺带证明协议够用。
 
 ### 3. 存储
 
@@ -76,16 +79,79 @@ v1 采用：**`exec` 一个内嵌的 python 小脚本**（`tools/tts.py`），�
 | 构建期预生成 `cues.json`（句 → 起止时间），前端只做二分查找 | 播放时零计算、零网络请求，拖动立即对齐。**选这个** |
 | 播放时实时对齐 | 需要模型或强制对齐，播放端扛不住 |
 
+## TTS 部件（可替换）
+
+### 契约
+
+一个引擎就是两件事：报出自己有哪些音色，和把一段文字合成成音频。用**子进程协议**表达（`internal/tts/exec`）：
+
+```sh
+# 1) 报音色：stdout 输出 JSON
+my-tts --list-voices
+{"engine":"my-tts","boundaries":true,"rates":true,
+ "voices":[{"id":"v1","label":"张老师·男声","lang":"zh-CN"}]}
+
+# 2) 合成：读请求，写音频与边界
+my-tts --synth req.json out.mp3
+# req.json: {"text":"...","voice":"v1","rate":"+8%","pitch":"+0Hz"}
+# 同一目录写 out.events.json:
+# [{"offset_ms":0,"duration_ms":2531,"text":"第5章，只做第二阶段。"}, ...]
+```
+
+退出码非 0 即失败；stdout 只放 JSON，音频一律写文件（不往 stdout 混二进制）。
+另有一个 `http` 适配器：POST `/voices`、POST `/synthesize`（返回 base64 音频 + 同样的 events 数组），给那些只提供 HTTP 的服务用。
+
+### 能力声明与降级
+
+引擎在 `--list-voices` 里自报 `boundaries`：能不能给出逐句时间。
+
+- `boundaries: true` → 字幕带用引擎给的时间，`cue_source: "boundary"`。
+- `boundaries: false` → 按字数把每块时长按比例切给各句，`cue_source: "estimated"`。字幕带仍然能用，但可能整句偏移半秒到一秒；章节标 `sync` 降一档，界面上在字幕带旁显示"时间轴为估算"。
+
+这个字段是**选引擎时唯一会看的能力**。挑一个没有边界的引擎，等于放弃精确歌词，界面上会明说。
+
+### 配置与选择
+
+```yaml
+tts:
+  default_engine: edge
+  engines:
+    - id: edge                     # 内置，指向仓库自带的 python 桥
+      type: exec
+      command: [python, tools/edge_bridge.py]
+      args: [--config-voice, "-4%"]
+    - id: my-cloud                 # 第三方：任何可执行文件
+      type: exec
+      command: [/opt/my-tts/bin/my-tts]
+    - id: some-http                # 第三方：HTTP 服务
+      type: http
+      base_url: http://127.0.0.1:5055
+```
+
+`GET /api/tts/engines` 返回全部引擎及其音色（带缓存，5 分钟过期）。上传表单里级联两个下拉：引擎 → 音色；默认取 `default_engine`。
+
+**选择结果落进书里**（`book.json` 的 `tts: {engine, voice, rate, pitch}`），之后这本书的重跑默认沿用，除非显式覆盖。所以同一个书架里可以混着不同引擎合成的书。
+
+### 发音覆盖表（顺带解决多音字）
+
+`data/library/<id>/pronounce.json`：`{"重启":"chong qi","行号":"hang hao"}` 这类词级替换，只在送进 TTS 之前生效。
+
+- 替换按句内进行，不跨句、不改标点，所以句子数不变，边界仍然对得上；
+- 字幕和原文显示**原文**，只是念的时候用替换后的文本；
+- 构建日志里列出实际生效的条目，便于核对。
+
+这不是万灵药（Edge 的多音字错误多半在词边界判断上），但它给了你一个不用换引擎就能补救的开关。
+
 ## 决定下来的做法
 
 ### 目录与内容包
 
 ```
 data/library/<book-id>/
-  book.json                 作者、书名、章节列表、总时长、生成时间
+  book.json                 作者、书名、章节列表、总时长、生成时间、tts:{engine,voice,rate}
   source.pdf                上传的原始 PDF（重抽文、重抽图都要它）
   chapters/05/
-    meta.json               章号、中文标题、原书页码范围、时长、sync 状态
+    meta.json               章号、中文标题、原书页码范围、时长、sync 状态、cue_source
     script.txt              口播稿（TITLE 行 + 正文），可读可改
     cues.json               [{"s":12.31,"e":18.02,"t":"这一章讲风险。"}, ...]
     source.json             [{"page":284,"text":"...","figs":[{"file":"fig-01.png","caption":"..."}]}, ...]
@@ -110,7 +176,7 @@ data/library/<book-id>/
 3. **describe** — 每张图一次视觉调用（`llm.vision_model`，默认同 `llm.model`），产出 1–3 句中文图注：这张图在说什么、该看哪里。图注按**图片内容哈希**缓存，同一张图跨书、跨章重跑都不重付。视觉调用失败（模型不认图、图糊）时图注留空，后续 narrate 就当作这张图不存在。
 4. **narrate** — 每章一次 LLM 调用。输入 = 该章英文原文 + 按页插入的 `[图｜第212页] 图注：…`；要求：讲到那一处时用一句话把图讲给听众听（"看这张图……"），**但只能描述图注里已经有的东西**，图注为空则不提。输出 `TITLE: …` + 中文口播稿。`finish_reason == "length"` 视为截断，提高 `max_tokens` 重试。
 5. **align** — 一次 LLM 调用：输入编号后的原文段落与口播句，输出 JSON `[{cue_start, cue_end, para}]`。
-6. **tts** — 按 ~450 字切块（不切断句子），并发 2 合成；每块记录 `SentenceBoundary` 的相对偏移，块时长用 `ffprobe` 精确取；块解码为 24k WAV 后无损拼接，最后一次编码成 mp3（避免 mp3 帧长累积漂移）。
+6. **tts** — 调书里选定的引擎：按 ~450 字切块（不切断句子），并发 2 合成；每块拿到引擎给的句子边界（或降级为按字数估算），块时长用 `ffprobe` 精确取；块解码为 24k WAV 后无损拼接，最后一次编码成 mp3（避免 mp3 帧长累积漂移）。合成前套用 `pronounce.json` 的发音替换。
 7. **package** — 累加块起点得到绝对时间，写 `cues.json`；按 `align` 生成段落高亮区间；写 `book.json`。
 
 **每步带输入哈希**，产物可复用。`tingshu rebuild --book X --chapter 5 --from align` 只让该章从指定步骤往下重跑；手改完 `script.txt` 后重跑默认从 `align` 开始（对齐 + 合成只花这一章的时间，不是整本 40 分钟）。
@@ -132,7 +198,8 @@ data/library/<book-id>/
 - `GET /api/books/{id}/chapters/{n}` → meta + cues + source + align（一次拿全，避免滚动时再请求）。
 - `GET /api/books/{id}/chapters/{n}/audio` → `http.ServeFile`，Range 由标准库处理。
 - `GET /api/books/{id}/chapters/{n}/figs/{file}` → 图片。
-- `POST /api/books` → multipart 上传（≤300MB），表单字段：`file`、`author`、`title`（必填，预填自 PDF 元数据）、可选 `page_range` 覆盖章节识别；返回 `job_id`，202。同名书 409，带已存在那本的 id。
+- `GET /api/tts/engines` → 已注册引擎及其音色、能力（`boundaries`）、是否默认。
+- `POST /api/books` → multipart 上传（≤300MB），表单字段：`file`、`author`、`title`（必填，预填自 PDF 元数据）、`tts_engine`、`tts_voice`、可选 `page_range` 覆盖章节识别；返回 `job_id`，202。同名书 409，带已存在那本的 id。
 - `POST /api/books/{id}/overwrite` → 覆盖重传，返回新 `job_id`。
 - `POST /api/books/{id}/chapters/{n}/realign` → 只重跑该章对齐，返回 `job_id`。
 - `GET /api/jobs/{id}` → 状态与进度；`GET /api/jobs/{id}/events` → SSE 推送每一步的进度行（含 `narrating 3/13`、`synthesizing 8/26` 这类细粒度）。
@@ -155,6 +222,7 @@ data/library/<book-id>/
 - `sync` 不是 `ok` 的章节：正文静态显示、不跟滚，章标题旁一个灰点，章内显示"未对齐·重新对齐"按钮。
 - 同步：`requestAnimationFrame` 读 `audio.currentTime`，对 `cues` 二分；跨句/跨段时更新高亮与滚动位置。用户手动滚动后暂停自动跟随 3 秒。
 - 播放器：原生 `<audio>` + 自定义进度条（可拖拽）+ 章内 ±15s + 语速保持 1.0。
+- 上传面板：拖入 PDF → 预填作者/书名（可改）→ 引擎/音色两个下拉（引擎不具备 `boundaries` 时旁边显示"该引擎无法精确对齐字幕"）→ 开始；下面显示任务进度。
 
 ### 配置（`config.yaml`，启动时 `--config` 指定）
 
@@ -173,10 +241,13 @@ llm:
   temperature: 0.7
   timeout: 10m
 tts:
-  voice: zh-CN-YunxiNeural
-  rate: "+8%"
-  workers: 2
-  python: /home/peter/projects/.audiobook/venv/bin/python
+  default_engine: edge
+  workers: 2                     # 全局并发上限，任务串行时也就这一个维度
+  engines:
+    - id: edge
+      type: exec
+      command: [/home/peter/projects/.audiobook/venv/bin/python, tools/edge_bridge.py]
+    # 以后加别的声音，就在这里加一段，不需要改代码
 limits:
   upload_mb: 300
 poppler:
@@ -218,3 +289,5 @@ poppler:
 | 看图贵 / 图认错 | 按内容哈希缓存图注；只喂单张图而不是整页；图注为空就不提图 |
 | 抽取把装饰线条当成图 | 宽度 < 300px 与面积占比双阈值；抽到的图在构建日志里列出文件名与页码，便于人工核对 |
 | 手机端 75MB 音频加载慢 | 后续切片（HLS/分章文件），v1 先整章 mp3 + Range |
+| 第三方引擎不给句边界 | 降级为按字数估算并显式标注；`boundaries` 是选引擎时可见的能力 |
+| 新引擎协议实现跑偏 | 协议只有两条命令；自带 Edge 桥就是协议的参考实现，可当测试夹具 |
