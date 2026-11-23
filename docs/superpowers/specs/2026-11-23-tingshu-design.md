@@ -202,8 +202,23 @@ data/library/<book-id>/
 - `POST /api/books` → multipart 上传（≤300MB），表单字段：`file`、`author`、`title`（必填，预填自 PDF 元数据）、`tts_engine`、`tts_voice`、可选 `page_range` 覆盖章节识别；返回 `job_id`，202。同名书 409，带已存在那本的 id。
 - `POST /api/books/{id}/overwrite` → 覆盖重传，返回新 `job_id`。
 - `POST /api/books/{id}/chapters/{n}/realign` → 只重跑该章对齐，返回 `job_id`。
-- `GET /api/jobs/{id}` → 状态与进度；`GET /api/jobs/{id}/events` → SSE 推送每一步的进度行（含 `narrating 3/13`、`synthesizing 8/26` 这类细粒度）。
+- `GET /api/jobs/{id}` → 状态与进度：`{phase, chapter, chapters_total, sub, sub_total, elapsed_s, eta_s, stalled, updated_at}`。刷新页面先打这个接口复原进度。
+- `GET /api/jobs/{id}/events` → SSE：每次进度变化推一帧，另外每 15 秒推一个心跳帧（客户端靠它判断连接还活着）。
 - 任务串行（单 worker），状态机 `queued → extracting → planning → describing(k/n) → narrating(k/n) → aligning → synthesizing(k/n) → packaging → done | failed(step, err)`。重启后扫描未完成任务续跑；未完成的书在侧栏带进度角标，只有已打包的章可以点开播放。
+
+### 进度与存活（别让人以为程序死了）
+
+一本书 60–70 分钟，中间必须有**看得见的动**。分三层，都不是实时流：
+
+1. **章级进度**：`第 5 章 / 共 13 章`，这是标题行，变化最慢但一定要准。
+2. **章内子步骤**：`写稿中` → `图注 3/8` → `合成 8/26 块`，粒度到块，平均每分钟会跳一次，正好是你想要的频率。
+3. **存活心跳**：客户端本地每秒刷新"已用时 12:34"；服务端每 15 秒推一个 SSE 注释帧。**即使什么都没有推进，界面也在动**，这是让人放心的关键。
+
+任务状态每推进一步就落盘到 `data/jobs/<id>.json`（含 `phase`、`chapter`、`sub`、`updated_at`）。所以刷新页面、手机切后台再回来、甚至进程重启，都能接着看到同一份进度，而不是从 0 开始。
+
+**看门狗**：`updated_at` 超过 10 分钟没动，前端把状态标成 `stalled`，显示"可能卡住了"和一个"看日志"入口。宁可告警一次，也不要静默挂着。
+
+**预计剩余时间**用已完成章节的移动平均算，前两章用实测值校准后显示；估不准就不显示数字，只显示"还剩约 5 章"。
 
 ### 认证
 
@@ -222,7 +237,8 @@ data/library/<book-id>/
 - `sync` 不是 `ok` 的章节：正文静态显示、不跟滚，章标题旁一个灰点，章内显示"未对齐·重新对齐"按钮。
 - 同步：`requestAnimationFrame` 读 `audio.currentTime`，对 `cues` 二分；跨句/跨段时更新高亮与滚动位置。用户手动滚动后暂停自动跟随 3 秒。
 - 播放器：原生 `<audio>` + 自定义进度条（可拖拽）+ 章内 ±15s + 语速保持 1.0。
-- 上传面板：拖入 PDF → 预填作者/书名（可改）→ 引擎/音色两个下拉（引擎不具备 `boundaries` 时旁边显示"该引擎无法精确对齐字幕"）→ 开始；下面显示任务进度。
+- 上传面板：拖入 PDF → 预填作者/书名（可改）→ 引擎/音色两个下拉（引擎不具备 `boundaries` 时旁边显示"该引擎无法精确对齐字幕"）→ 开始。
+- 进度面板：开始后页面顶部（或侧栏该书条目下）常驻一条进度条，三行字——`第 5 章 / 共 13 章`、`合成 8/26 块`、`已用时 12:34 · 预计还需 18 分钟`。切到别的页面也不影响，回来还在。
 
 ### 配置（`config.yaml`，启动时 `--config` 指定）
 
