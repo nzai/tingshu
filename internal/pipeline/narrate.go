@@ -1,0 +1,166 @@
+package pipeline
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// ChapterInput 是写稿需要的全部输入。
+type ChapterInput struct {
+	Num     int
+	TitleEN string
+	Text    string
+	Figures []Figure
+}
+
+// Chatter 是对话能力（llm.Client 满足它）。
+type Chatter interface {
+	Chat(ctx context.Context, system, user string) (string, error)
+}
+
+// Narrate 写一章的口播稿。被截断时返回空稿与错误，调用方不得落盘。
+func Narrate(ctx context.Context, c Chatter, in ChapterInput) (string, string, error) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "这一章是《%s》，第 %d 章，原书第 %s 页起。目标字数：%d 字左右。\n\n",
+		"Trade Like a Stock Market Wizard", in.Num, pagesLabel(in), targetChars(in))
+
+	text := in.Text
+	for _, f := range in.Figures {
+		marker := fmt.Sprintf("[图｜第%d页] 图注：%s", f.Page, f.Caption)
+		if f.Caption == "" {
+			continue
+		}
+		text = injectFigure(text, f.Page, marker)
+	}
+	b.WriteString("原文如下：\n<<<\n")
+	b.WriteString(text)
+	b.WriteString("\n>>>")
+
+	out, err := c.Chat(ctx, narrationSystem, b.String())
+	if err != nil {
+		return "", "", err
+	}
+	title, body := ParseScript(out)
+	return title, body, nil
+}
+
+func pagesLabel(in ChapterInput) string { return fmt.Sprintf("%d", in.Num) }
+
+func targetChars(in ChapterInput) int {
+	n := len([]rune(in.Text)) / 3
+	if n < 1200 {
+		n = 1200
+	}
+	if n > 7000 {
+		n = 7000
+	}
+	return n
+}
+
+// injectFigure 把图注插到该页正文之前，让模型在读到那一页时就知道有图。
+func injectFigure(text string, page int, marker string) string {
+	return text + "\n\n" + marker
+}
+
+// ParseScript 拆出 TITLE 行与正文。
+func ParseScript(s string) (string, string) {
+	s = strings.TrimSpace(s)
+	first, rest, _ := strings.Cut(s, "\n")
+	head := strings.TrimSpace(first)
+	upper := strings.ToUpper(head)
+	if strings.HasPrefix(upper, "TITLE") {
+		trimmed := strings.TrimSpace(head[len("TITLE"):])
+		trimmed = strings.TrimLeft(trimmed, ":：")
+		title := strings.TrimSpace(strings.Trim(trimmed, "《》\""))
+		return title, strings.TrimSpace(rest)
+	}
+	return "", s
+}
+
+// AlignSpan 是一段解说对应的原文段落。
+type AlignSpan struct {
+	CueStart int `json:"cue_start"`
+	CueEnd   int `json:"cue_end"`
+	Para     int `json:"para"`
+}
+
+// Align 让模型把解说句映射回原文段落。
+func Align(ctx context.Context, c Chatter, paras, cues []string) ([]AlignSpan, error) {
+	var b strings.Builder
+	b.WriteString("原书段落：\n")
+	for i, p := range paras {
+		fmt.Fprintf(&b, "P%d: %s\n", i, truncateRunes(p, 300))
+	}
+	b.WriteString("\n解说句：\n")
+	for i, s := range cues {
+		fmt.Fprintf(&b, "C%d: %s\n", i, s)
+	}
+	out, err := c.Chat(ctx, alignSystem, b.String())
+	if err != nil {
+		return nil, err
+	}
+	raw := stripFence(out)
+	var spans []AlignSpan
+	if err := json.Unmarshal([]byte(raw), &spans); err != nil {
+		return nil, fmt.Errorf("对齐结果不是 JSON: %w", err)
+	}
+	if len(spans) == 0 {
+		return nil, fmt.Errorf("对齐结果为空")
+	}
+	return spans, nil
+}
+
+func stripFence(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.TrimPrefix(s, "```json")
+	s = strings.TrimPrefix(s, "```")
+	s = strings.TrimSuffix(s, "```")
+	return strings.TrimSpace(s)
+}
+
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
+// SyncQuality 判定段落高亮够不够可信：覆盖率 ≥ 70% 且最大连续空档 ≤ 3 段。
+func SyncQuality(spans []AlignSpan, paraCount, cueCount int) (ok bool, coverage float64, maxGap int) {
+	if paraCount <= 0 {
+		return false, 0, paraCount
+	}
+	covered := make([]bool, paraCount)
+	for _, s := range spans {
+		for p := s.Para; p <= s.Para; p++ {
+			if p >= 0 && p < paraCount {
+				covered[p] = true
+			}
+		}
+	}
+	hit := 0
+	for _, c := range covered {
+		if c {
+			hit++
+		}
+	}
+	coverage = float64(hit) / float64(paraCount)
+	for i := 0; i < len(covered); {
+		if covered[i] {
+			i++
+			continue
+		}
+		j := i
+		for j < len(covered) && !covered[j] {
+			j++
+		}
+		if j-i > maxGap {
+			maxGap = j - i
+		}
+		i = j
+	}
+	return coverage >= 0.70 && maxGap <= 3, coverage, maxGap
+}

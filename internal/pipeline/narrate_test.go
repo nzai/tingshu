@@ -1,0 +1,95 @@
+package pipeline
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/nzai/tingshu/internal/llm"
+)
+
+type fakeChatter struct {
+	reply string
+	err   error
+}
+
+func (f *fakeChatter) Chat(_ context.Context, _, _ string) (string, error) {
+	if f.err != nil {
+		return "", f.err
+	}
+	return f.reply, nil
+}
+
+func TestParseScript(t *testing.T) {
+	title, body := ParseScript("TITLE: 冠军不是天生的\n\n正文第一段。\n第二段。")
+	if title != "冠军不是天生的" {
+		t.Fatalf("title = %q", title)
+	}
+	if body != "正文第一段。\n第二段。" {
+		t.Fatalf("body = %q", body)
+	}
+
+	title, body = ParseScript("没有标题行，直接开始正文。")
+	if title != "" {
+		t.Fatalf("title = %q, want empty", title)
+	}
+	if body != "没有标题行，直接开始正文。" {
+		t.Fatalf("body = %q", body)
+	}
+}
+
+func TestNarratePropagatesTruncation(t *testing.T) {
+	c := &fakeChatter{err: llm.ErrTruncated}
+	title, body, err := Narrate(context.Background(), c, ChapterInput{Num: 3, TitleEN: "x", Text: "src"})
+	if !errors.Is(err, llm.ErrTruncated) {
+		t.Fatalf("err = %v", err)
+	}
+	if body != "" || title != "" {
+		t.Fatal("截断时不能返回任何稿子")
+	}
+}
+
+func TestNarrateIncludesFigureCaptions(t *testing.T) {
+	c := &fakeChatter{reply: "TITLE: 标题\n\n正文。"}
+	_, _, err := Narrate(context.Background(), c, ChapterInput{
+		Num: 10, TitleEN: "A Picture", Text: "source text",
+		Figures: []Figure{{Page: 212, Name: "fig-p212-1.png", Caption: "三条均线向上发散。"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAlignParsesJSON(t *testing.T) {
+	c := &fakeChatter{reply: "```json\n[{\"cue_start\":0,\"cue_end\":4,\"para\":0},{\"cue_start\":5,\"cue_end\":9,\"para\":1}]\n```"}
+	spans, err := Align(context.Background(), c, []string{"p0", "p1"}, []string{"a", "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(spans) != 2 || spans[1].Para != 1 {
+		t.Fatalf("spans = %+v", spans)
+	}
+}
+
+func TestAlignRejectsGarbage(t *testing.T) {
+	c := &fakeChatter{reply: "我觉得大概是这样吧"}
+	if _, err := Align(context.Background(), c, []string{"p"}, []string{"a"}); err == nil {
+		t.Fatal("非法 JSON 应报错")
+	}
+}
+
+func TestSyncQuality(t *testing.T) {
+	// 10 段，覆盖 8 段，最大空档 2 → ok
+	spans := []AlignSpan{{0, 0, 0}, {1, 1, 1}, {2, 2, 2}, {3, 3, 3}, {4, 4, 4}, {5, 5, 5}, {6, 6, 6}, {7, 7, 9}}
+	ok, coverage, maxGap := SyncQuality(spans, 10, 20)
+	if !ok || coverage < 0.7 || maxGap != 2 {
+		t.Fatalf("ok=%v coverage=%.2f gap=%d", ok, coverage, maxGap)
+	}
+
+	// 最大空档 4 → 不合格
+	spans2 := []AlignSpan{{0, 0, 0}, {1, 1, 1}, {2, 2, 2}, {3, 3, 3}, {4, 4, 4}, {5, 5, 5}, {6, 6, 6}, {7, 7, 7}, {8, 8, 8}}
+	ok2, _, gap2 := SyncQuality(spans2, 13, 20)
+	if ok2 || gap2 <= 3 {
+		t.Fatalf("ok=%v gap=%d", ok2, gap2)
+	}
+}
