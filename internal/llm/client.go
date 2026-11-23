@@ -39,7 +39,7 @@ type Client struct {
 
 // New 建客户端。
 func New(cfg config.LLM) *Client {
-	return &Client{cfg: cfg, http: &http.Client{Timeout: cfg.Timeout}}
+	return &Client{cfg: cfg, http: &http.Client{Timeout: time.Duration(cfg.Timeout)}}
 }
 
 type message struct {

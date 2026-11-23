@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 )
 
 // BookTTS 记录这本书是用哪个引擎合成的。
@@ -192,10 +191,4 @@ func skipName(name string) bool {
 // ChapterDirName 返回章目录名（两位数字）。
 func ChapterDirName(n int) string {
 	return fmt.Sprintf("%02d", n)
-}
-
-// ParseChapterDir 把目录名解析回章号。
-func ParseChapterDir(name string) (int, bool) {
-	n, err := strconv.Atoi(name)
-	return n, err == nil
 }

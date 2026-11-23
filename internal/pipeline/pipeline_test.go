@@ -118,9 +118,11 @@ func TestBuildProducesContentPack(t *testing.T) {
 			}
 		}
 	}
-	state, _ := LoadState(dir)
-	if state.Phase != "done" {
-		t.Fatalf("phase = %q", state.Phase)
+	for _, ch := range []string{"01", "02"} {
+		state := loadDone(filepath.Join(dir, "chapters", ch))
+		if state.Steps["tts"] == "" {
+			t.Fatalf("第 %s 章的 tts 步骤没标记完成", ch)
+		}
 	}
 }
 
@@ -132,10 +134,6 @@ func TestBuildStopsAtFailureAndResumes(t *testing.T) {
 		t.Fatal("第二章合成失败应中止")
 	}
 
-	state, _ := LoadState(dir)
-	if state.Phase != "failed" {
-		t.Fatalf("phase = %q, want failed", state.Phase)
-	}
 	done1 := filepath.Join(dir, "chapters", "01", "done.json")
 	if _, err := os.Stat(done1); err != nil {
 		t.Fatalf("第一章应已完成: %v", err)

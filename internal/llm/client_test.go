@@ -20,7 +20,7 @@ func newTestClient(t *testing.T, handler http.HandlerFunc) *Client {
 		BaseURL:   srv.URL,
 		Model:     "m1",
 		MaxTokens: 1000,
-		Timeout:   5 * time.Second,
+		Timeout:   config.Duration(5 * time.Second),
 	})
 }
 
@@ -132,7 +132,7 @@ func TestDescribeTimesOut(t *testing.T) {
 		w.Write([]byte(chatReply("太晚了", "stop")))
 	}))
 	defer srv.Close()
-	c := New(config.LLM{BaseURL: srv.URL, Model: "m", Timeout: 10 * time.Second})
+	c := New(config.LLM{BaseURL: srv.URL, Model: "m", Timeout: config.Duration(10 * time.Second)})
 	old := visionTimeout
 	visionTimeout = 150 * time.Millisecond
 	defer func() { visionTimeout = old }()

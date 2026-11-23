@@ -1,6 +1,7 @@
 package main
 
 import (
+	"time"
 	"fmt"
 	"net"
 	"net/http"
@@ -28,7 +29,7 @@ func runServe(cfgPath string) error {
 	if err != nil {
 		return err
 	}
-	auth, err := server.NewAuthenticator(cfg.Auth.Token, cfg.DataDir, cfg.Auth.CookieTTL)
+	auth, err := server.NewAuthenticator(cfg.Auth.Token, cfg.DataDir, time.Duration(cfg.Auth.CookieTTL))
 	if err != nil {
 		return err
 	}

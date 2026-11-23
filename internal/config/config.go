@@ -20,30 +20,36 @@ type Config struct {
 	FFmpeg  FFmpeg  `yaml:"ffmpeg"`
 }
 
-// Auth 控制首次访问的 token 与 cookie 时长。
-type Auth struct {
-	Token     string        `yaml:"token"`
-	CookieTTL time.Duration `yaml:"-"`
-}
+// Duration 让 YAML 里直接写 "2160h"、"10m" 这类人类可读的时长。
+// 之前是给每个含时长的结构体手写一遍 UnmarshalYAML，等于把字段抄了两遍，
+// 加字段时忘了同步就会静默丢值。
+type Duration time.Duration
 
-// UnmarshalYAML 让 cookie_ttl 接受 "2160h"。
-func (a *Auth) UnmarshalYAML(n *yaml.Node) error {
-	var raw struct {
-		Token     string `yaml:"token"`
-		CookieTTL string `yaml:"cookie_ttl"`
-	}
+// UnmarshalYAML 解析 "2160h" / "10m" / "90s"。
+func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
+	var raw string
 	if err := n.Decode(&raw); err != nil {
 		return err
 	}
-	a.Token = raw.Token
-	if raw.CookieTTL != "" {
-		d, err := time.ParseDuration(raw.CookieTTL)
-		if err != nil {
-			return fmt.Errorf("auth.cookie_ttl: %w", err)
-		}
-		a.CookieTTL = d
+	if raw == "" {
+		*d = 0
+		return nil
 	}
+	parsed, err := time.ParseDuration(raw)
+	if err != nil {
+		return err
+	}
+	*d = Duration(parsed)
 	return nil
+}
+
+// MarshalYAML 回写成人类可读的字符串。
+func (d Duration) MarshalYAML() (any, error) { return time.Duration(d).String(), nil }
+
+// Auth 控制首次访问的 token 与 cookie 时长。
+type Auth struct {
+	Token     string   `yaml:"token"`
+	CookieTTL Duration `yaml:"cookie_ttl"`
 }
 
 // LLM 指向一个 OpenAI 兼容端点。
@@ -52,39 +58,9 @@ type LLM struct {
 	APIKey      string        `yaml:"api_key"`
 	Model       string        `yaml:"model"`
 	VisionModel string        `yaml:"vision_model"`
-	MaxTokens   int           `yaml:"max_tokens"`
-	Temperature float64       `yaml:"temperature"`
-	Timeout     time.Duration `yaml:"-"`
-}
-
-// UnmarshalYAML 让 timeout 接受 "10m"。
-func (l *LLM) UnmarshalYAML(n *yaml.Node) error {
-	var raw struct {
-		BaseURL     string  `yaml:"base_url"`
-		APIKey      string  `yaml:"api_key"`
-		Model       string  `yaml:"model"`
-		VisionModel string  `yaml:"vision_model"`
-		MaxTokens   int     `yaml:"max_tokens"`
-		Temperature float64 `yaml:"temperature"`
-		Timeout     string  `yaml:"timeout"`
-	}
-	if err := n.Decode(&raw); err != nil {
-		return err
-	}
-	l.BaseURL = raw.BaseURL
-	l.APIKey = raw.APIKey
-	l.Model = raw.Model
-	l.VisionModel = raw.VisionModel
-	l.MaxTokens = raw.MaxTokens
-	l.Temperature = raw.Temperature
-	if raw.Timeout != "" {
-		d, err := time.ParseDuration(raw.Timeout)
-		if err != nil {
-			return fmt.Errorf("llm.timeout: %w", err)
-		}
-		l.Timeout = d
-	}
-	return nil
+	MaxTokens   int      `yaml:"max_tokens"`
+	Temperature float64  `yaml:"temperature"`
+	Timeout     Duration `yaml:"timeout"`
 }
 
 // TTS 是引擎注册表。Engines 里每一项对应一个可拔插的合成器。
@@ -147,13 +123,13 @@ func (c *Config) applyDefaults() {
 		c.DataDir = "./data"
 	}
 	if c.Auth.CookieTTL == 0 {
-		c.Auth.CookieTTL = 2160 * time.Hour
+		c.Auth.CookieTTL = Duration(2160 * time.Hour)
 	}
 	if c.LLM.MaxTokens == 0 {
 		c.LLM.MaxTokens = 32000
 	}
 	if c.LLM.Timeout == 0 {
-		c.LLM.Timeout = 10 * time.Minute
+		c.LLM.Timeout = Duration(10 * time.Minute)
 	}
 	if c.LLM.VisionModel == "" {
 		c.LLM.VisionModel = c.LLM.Model

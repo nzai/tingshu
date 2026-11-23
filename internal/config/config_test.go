@@ -62,7 +62,7 @@ tts:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Auth.CookieTTL != 2160*time.Hour {
+	if time.Duration(c.Auth.CookieTTL) != 2160*time.Hour {
 		t.Fatalf("cookie_ttl = %v", c.Auth.CookieTTL)
 	}
 	if len(c.TTS.Engines) != 2 {

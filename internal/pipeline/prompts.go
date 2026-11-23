@@ -37,4 +37,3 @@ const alignSystem = `你要把一份"解说稿"对齐回"原书段落"，供滚�
 
 只输出 JSON，不要任何解释、不要代码块围栏。`
 
-const captionPromptUser = `这张图在第 %d 页。用 1~3 句中文说清楚它在展示什么、该看哪里。`

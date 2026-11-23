@@ -69,11 +69,9 @@ func Build(ctx context.Context, deps Deps, bookDir string, opts Options) error {
 		return err
 	}
 
-	state, _ := LoadState(bookDir)
-	state.ChaptersTotal = len(chapters)
+	// 进度只走 deps.Node：命令行打一行、网页写进 jobs.json。
+	// 之前还额外维护一份 state.json，但没有任何地方读它，等于每次进度都多写一次盘。
 	report := func(phase string, n, sub, subTotal int) {
-		state.Phase, state.Chapter, state.Sub, state.SubTotal = phase, n, sub, subTotal
-		_ = SaveState(bookDir, state)
 		if deps.Node != nil {
 			deps.Node(phase, n, len(chapters), sub, subTotal)
 		}
@@ -88,13 +86,9 @@ func Build(ctx context.Context, deps Deps, bookDir string, opts Options) error {
 		}
 		if err := runChapter(ctx, deps, bookDir, meta, ch, opts, report); err != nil {
 			failures = append(failures, fmt.Sprintf("第 %d 章: %v", ch.Num, err))
-			state.Err = err.Error()
-			_ = SaveState(bookDir, state)
 		}
 	}
 	if len(failures) > 0 {
-		state.Phase = "failed"
-		_ = SaveState(bookDir, state)
 		return fmt.Errorf("有 %d 章失败：\n%s", len(failures), strings.Join(failures, "\n"))
 	}
 	report("done", len(chapters), 0, 0)
