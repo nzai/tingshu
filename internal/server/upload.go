@@ -12,6 +12,8 @@ import (
 
 	"github.com/nzai/tingshu/internal/library"
 	"github.com/nzai/tingshu/internal/pipeline"
+
+	"github.com/nzai/tingshu/internal/util"
 )
 
 // handleUpload 收一本 PDF：存盘、读元数据、认章节，不生成音频（懒生成）。
@@ -46,8 +48,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	meta, _ := s.ext.Metadata(r.Context(), tmp.Name())
-	author := firstNonEmpty(r.FormValue("author"), meta["Author"])
-	title := firstNonEmpty(r.FormValue("title"), meta["Title"])
+	author := util.FirstNonEmpty(r.FormValue("author"), meta["Author"])
+	title := util.FirstNonEmpty(r.FormValue("title"), meta["Title"])
 	if author == "" || title == "" {
 		writeErr(w, http.StatusBadRequest,
 			"这本书的 PDF 元数据里没有作者或书名，请在表单里填一下")
@@ -91,12 +93,12 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 		N    int    `json:"n"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body) // 前端发的是 JSON；表单/查询参数仍然兜底
-	book := firstNonEmpty(body.Book, r.FormValue("book"), r.URL.Query().Get("book"))
+	book := util.FirstNonEmpty(body.Book, r.FormValue("book"), r.URL.Query().Get("book"))
 	if _, ok := s.resolveBook(book); !ok {
 		writeErr(w, http.StatusNotFound, "没有这本书")
 		return
 	}
-	nStr := firstNonEmpty(strconv.Itoa(body.N), r.FormValue("n"), r.URL.Query().Get("n"))
+	nStr := util.FirstNonEmpty(strconv.Itoa(body.N), r.FormValue("n"), r.URL.Query().Get("n"))
 	n, err := strconv.Atoi(nStr)
 	if err != nil || n <= 0 {
 		writeErr(w, http.StatusBadRequest, "章号不对")
@@ -122,30 +124,6 @@ func writeJSONFile(path string, v any) error {
 		return err
 	}
 	return os.WriteFile(path, append(raw, '\n'), 0o644)
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	_, err = io.Copy(out, in)
-	return err
 }
 
 var _ = fmt.Sprintf

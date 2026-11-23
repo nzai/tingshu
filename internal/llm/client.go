@@ -15,6 +15,8 @@ import (
 	"net/http"
 	"time"
 	"github.com/nzai/tingshu/internal/config"
+
+	"github.com/nzai/tingshu/internal/util"
 )
 
 // ErrTruncated 表示模型连续多次因长度上限被截断。
@@ -150,7 +152,7 @@ func (c *Client) once(ctx context.Context, model string, msgs []message, tokens 
 		return "", "", err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("llm: %d %s", resp.StatusCode, truncate(string(raw), 300))
+		return "", "", fmt.Errorf("llm: %d %s", resp.StatusCode, util.Truncate(string(raw), 300))
 	}
 	var out response
 	if err := json.Unmarshal(raw, &out); err != nil {
@@ -163,11 +165,4 @@ func (c *Client) once(ctx context.Context, model string, msgs []message, tokens 
 		return "", "", fmt.Errorf("llm: 没有 choices")
 	}
 	return out.Choices[0].Message.Content, out.Choices[0].FinishReason, nil
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
 }

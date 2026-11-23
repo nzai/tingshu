@@ -13,6 +13,8 @@ import (
 	"github.com/nzai/tingshu/internal/pdf"
 	"github.com/nzai/tingshu/internal/pipeline"
 	"github.com/nzai/tingshu/internal/tts"
+
+	"github.com/nzai/tingshu/internal/util"
 )
 
 type addFlags struct {
@@ -53,8 +55,8 @@ func runAdd(cfgPath, pdfPath string, f *addFlags) error {
 	if err != nil {
 		return fmt.Errorf("读 PDF 元数据: %w", err)
 	}
-	author := firstNonEmpty(f.author, meta["Author"])
-	title := firstNonEmpty(f.title, meta["Title"])
+	author := util.FirstNonEmpty(f.author, meta["Author"])
+	title := util.FirstNonEmpty(f.title, meta["Title"])
 	if author == "" || title == "" {
 		return &exitError{code: 2, err: fmt.Errorf("这本书的元数据里没有%s，请用 --author 和 --title 指定",
 			missing(author, title))}
@@ -68,8 +70,8 @@ func runAdd(cfgPath, pdfPath string, f *addFlags) error {
 		PDFPath: pdfPath, Author: author, Title: title,
 		TTS: library.BookTTS{
 			Engine: engineID,
-			Voice:  firstNonEmpty(f.voice, cfg.TTS.DefaultVoice),
-			Rate:   firstNonEmpty(f.rate, cfg.TTS.DefaultRate),
+			Voice:  util.FirstNonEmpty(f.voice, cfg.TTS.DefaultVoice),
+			Rate:   util.FirstNonEmpty(f.rate, cfg.TTS.DefaultRate),
 		},
 	})
 	if errors.Is(err, library.ErrBookExists) {
@@ -119,28 +121,4 @@ func missing(author, title string) string {
 	default:
 		return "书名"
 	}
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	_, err = out.ReadFrom(in)
-	return err
 }

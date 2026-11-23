@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"github.com/nzai/tingshu/internal/util"
 	"time"
 )
 
@@ -65,7 +67,7 @@ func (e *HTTPEngine) post(ctx context.Context, path string, body any) ([]byte, e
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("引擎 %s 返回 %d: %s", e.IDValue, resp.StatusCode, trimTo(buf.String(), 300))
+		return nil, fmt.Errorf("引擎 %s 返回 %d: %s", e.IDValue, resp.StatusCode, util.Truncate(buf.String(), 300))
 	}
 	return buf.Bytes(), nil
 }

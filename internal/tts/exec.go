@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/nzai/tingshu/internal/util"
 )
 
 const (
@@ -152,7 +154,7 @@ func runCapture(ctx context.Context, cmdline []string, args ...string) ([]byte, 
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("%w（stderr: %s）", err, trimTo(stderr.String(), 400))
+		return nil, fmt.Errorf("%w（stderr: %s）", err, util.Truncate(stderr.String(), 400))
 	}
 	return stdout.Bytes(), nil
 }
@@ -160,11 +162,4 @@ func runCapture(ctx context.Context, cmdline []string, args ...string) ([]byte, 
 func replaceExt(path, suffix string) string {
 	ext := filepath.Ext(path)
 	return path[:len(path)-len(ext)] + suffix
-}
-
-func trimTo(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
 }

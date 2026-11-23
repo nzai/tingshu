@@ -8,6 +8,8 @@ import (
 	"strconv"
 
 	"github.com/nzai/tingshu/internal/library"
+
+	"github.com/nzai/tingshu/internal/util"
 )
 
 type libraryReply struct {
@@ -56,7 +58,7 @@ func (s *Server) handleLibrary(w http.ResponseWriter, _ *http.Request) {
 			for _, ch := range b.Chapters {
 				br.Chapters = append(br.Chapters, chapterBrief{
 					Num: ch.Num, Title: ch.Title, Seconds: ch.DurationSeconds,
-					Sync: ch.Sync, Ready: fileExists(ch.Audio),
+					Sync: ch.Sync, Ready: util.FileExists(ch.Audio),
 				})
 			}
 			ar.Books = append(ar.Books, br)
@@ -112,7 +114,7 @@ func (s *Server) handleAudio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := filepath.Join(dir, "audio.mp3")
-	if !fileExists(path) {
+	if !util.FileNonEmpty(path) {
 		// 懒生成：这一章还没生成
 		writeErr(w, http.StatusAccepted, "这一章还没生成")
 		return
@@ -133,7 +135,7 @@ func (s *Server) handleFigure(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := filepath.Join(dir, name)
-	if !fileExists(path) {
+	if !util.FileExists(path) {
 		writeErr(w, http.StatusNotFound, "没有这张图")
 		return
 	}
@@ -149,9 +151,4 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
-}
-
-func fileExists(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.Size() > 0
 }

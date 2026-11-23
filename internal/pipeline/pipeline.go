@@ -16,6 +16,8 @@ import (
 	"github.com/nzai/tingshu/internal/pdf"
 	"github.com/nzai/tingshu/internal/store"
 	"github.com/nzai/tingshu/internal/tts"
+
+	"github.com/nzai/tingshu/internal/util"
 )
 
 // LLM 是流水线需要的模型能力。
@@ -308,7 +310,7 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 	audioPath := filepath.Join(chDir, "audio.mp3")
 	cuesPath := filepath.Join(chDir, "cues.json")
 	var out SynthOutput
-	if opts.From != "tts" && done.has("tts", ttsKey) && fileExists(audioPath) && fileExists(cuesPath) {
+	if opts.From != "tts" && done.has("tts", ttsKey) && util.FileExists(audioPath) && util.FileExists(cuesPath) {
 		// 稿子和声音都没变：只重算对齐时不必再花四分钟合成
 		out.Cues = readCues(cuesPath)
 		out.TotalSeconds, _ = audio.Duration(ctx, deps.FFprobe, audioPath)
@@ -336,7 +338,7 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 	}
 
 	// 5) 打包
-	ch.Title = firstNonEmpty(title, ch.Title)
+	ch.Title = util.FirstNonEmpty(title, ch.Title)
 	ch.DurationSeconds = out.TotalSeconds
 	ch.Sync = sync
 	ch.CueSource = out.CueSource
@@ -431,11 +433,6 @@ func readSpans(p string) []AlignSpan {
 	return spans
 }
 
-func fileExists(p string) bool {
-	_, err := os.Stat(p)
-	return err == nil
-}
-
 func readCues(p string) []Cue {
 	var cues []Cue
 	store.Load(p, &cues)
@@ -445,15 +442,6 @@ func readCues(p string) []Cue {
 func hashString(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:8])
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 // 让 llm.Client 明确满足依赖（编译期断言）。
