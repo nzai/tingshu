@@ -5,5 +5,5 @@ import "embed"
 
 // FS 是前端资源。
 //
-//go:embed index.html app.js style.css icon.svg icon-180.png icon-512.png manifest.webmanifest
+//go:embed index.html theme.html app.js style.css icon.svg icon-180.png icon-512.png manifest.webmanifest
 var FS embed.FS

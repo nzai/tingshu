@@ -276,19 +276,9 @@ $("#fwd15").onclick = () => { audio.currentTime = Math.min(audio.duration || 0, 
 $("#seek").oninput = (e) => { if (audio.duration) audio.currentTime = (e.target.value / 1000) * audio.duration; };
 $("#refresh").onclick = loadLibrary;
 
-// 换肤：四套变量，存 localStorage
-const themeMenu = $("#theme-menu");
-$("#theme-btn").onclick = () => { themeMenu.hidden = !themeMenu.hidden; };
-themeMenu.querySelectorAll("button").forEach((b) => {
-  b.onclick = () => {
-    document.documentElement.dataset.theme = b.dataset.theme;
-    try { localStorage.setItem("theme", b.dataset.theme); } catch (e) {}
-    themeMenu.hidden = true;
-  };
-});
-document.addEventListener("click", (e) => {
-  if (!themeMenu.hidden && !themeMenu.contains(e.target) && e.target.id !== "theme-btn") themeMenu.hidden = true;
-});
+// 换肤走独立页面：那里能实时预览每套主题下的目录、正文和播放器
+$("#theme-btn").onclick = () => { window.location.href = "/theme"; };
+
 $("#import-btn").onclick = () => { $("#import").hidden = false; };
 $("#imp-cancel").onclick = () => { $("#import").hidden = true; };
 $("#import").onsubmit = async (e) => {

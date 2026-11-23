@@ -59,6 +59,8 @@ body{
   padding:4px 9px; font-size:12px; cursor:pointer;
 }
 #sidebar header button:hover{color:var(--fg); border-color:var(--accent)}
+#sidebar header #theme-btn{display:grid; place-items:center; padding:5px 8px; color:var(--dim)}
+#sidebar header #theme-btn svg{display:block}
 #tree{overflow:auto; padding:8px 6px 28px; flex:1; min-height:0}
 #tree details{margin:1px 0}
 #tree summary{cursor:pointer; padding:6px 9px; border-radius:7px; color:var(--fg); font-size:13.5px; list-style:none}

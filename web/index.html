@@ -22,16 +22,17 @@
     <span class="actions">
       <button id="import-btn" title="导入 PDF">＋ 导入</button>
       <button id="refresh" title="重新扫描书库">刷新</button>
-      <button id="theme-btn" title="换肤">皮肤</button>
+      <button id="theme-btn" title="换肤" aria-label="换肤">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+          <path d="M12 3a9 9 0 1 0 0 18 2.4 2.4 0 0 0 0-4.8 2 2 0 0 1 0-4h4.4A4.6 4.6 0 0 0 21 7.4C20 4.7 16.4 3 12 3Z"/>
+          <circle cx="7.4" cy="10.6" r="1.15" fill="currentColor" stroke="none"/>
+          <circle cx="11.2" cy="7" r="1.15" fill="currentColor" stroke="none"/>
+          <circle cx="15.6" cy="8.4" r="1.15" fill="currentColor" stroke="none"/>
+        </svg>
+      </button>
       <button id="close-list" title="收起目录">收起</button>
     </span>
   </header>
-  <div id="theme-menu" hidden>
-    <button data-theme="shu"><i></i>紙紅</button>
-    <button data-theme="moss"><i></i>青苔</button>
-    <button data-theme="indigo"><i></i>靛金</button>
-    <button data-theme="bottle"><i></i>墨瓶</button>
-  </div>
   <form id="import" hidden>
     <p class="hint">导入一本 PDF。音频点开章节时才生成。</p>
     <input id="imp-author" placeholder="作者（留空读 PDF 元数据）">
