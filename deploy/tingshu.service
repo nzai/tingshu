@@ -1,0 +1,17 @@
+# 用法（用户级单元，不需要 root）：
+#   systemctl --user enable --now tingshu
+#   loginctl enable-linger peter     # 没登录也能启动
+# 日志：journalctl --user -u tingshu -f
+[Unit]
+Description=tingshu 听书服务
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/peter/projects/tingshu
+ExecStart=/home/peter/projects/tingshu/bin/tingshu serve --config config.yaml
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

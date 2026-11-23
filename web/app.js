@@ -84,8 +84,16 @@ async function openChapter(book, num, btn) {
   state.ranges = buildRanges(data.align || [], state.cues);
   audio.src = `/api/audio?${q}`;
   audio.load();
+  const saved = Number(localStorage.getItem(`pos:${book}:${num}`) || 0);
   $("#subtitle").textContent = "—";
   updateClock();
+  state.resumeAt = saved;
+}
+
+function savePosition() {
+  if (state.book && state.num && audio.currentTime > 3) {
+    localStorage.setItem(`pos:${state.book}:${state.num}`, String(Math.floor(audio.currentTime)));
+  }
 }
 
 function renderReader() {
@@ -187,7 +195,16 @@ $("#reader").addEventListener("scroll", () => {
 
 audio.addEventListener("play", updateClock);
 audio.addEventListener("pause", updateClock);
-audio.addEventListener("loadedmetadata", updateClock);
+audio.addEventListener("loadedmetadata", () => {
+  if (state.resumeAt && state.resumeAt < (audio.duration || 0) - 5) {
+    audio.currentTime = state.resumeAt;
+    $("#subtitle").textContent = `从上次停下的地方继续（${fmt(state.resumeAt)}）`;
+  }
+  state.resumeAt = 0;
+  updateClock();
+});
+setInterval(savePosition, 5000);
+window.addEventListener("beforeunload", savePosition);
 audio.addEventListener("error", () => {
   $("#subtitle").textContent = "这一章还没生成音频。在服务器上跑：tingshu rebuild --chapter " + state.num;
 });
