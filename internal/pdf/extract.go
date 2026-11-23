@@ -139,6 +139,23 @@ func firstRune(s string) string {
 	return string(r[0])
 }
 
+// Metadata 读 pdfinfo 里的元数据（Title / Author）。
+func (e *Extractor) Metadata(ctx context.Context, path string) (map[string]string, error) {
+	out, err := run(ctx, e.cfg.Pdfinfo, path)
+	if err != nil {
+		return nil, err
+	}
+	meta := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		meta[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+	return meta, nil
+}
+
 // PageCount 读 pdfinfo 的 Pages。
 func (e *Extractor) PageCount(ctx context.Context, path string) (int, error) {
 	out, err := run(ctx, e.cfg.Pdfinfo, path)

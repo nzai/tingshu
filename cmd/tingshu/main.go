@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -8,6 +9,14 @@ import (
 
 	"github.com/nzai/tingshu/internal/config"
 )
+
+// exitError 让命令自己决定退出码：2 = 参数问题，3 = 目标已存在。
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e *exitError) Error() string { return e.err.Error() }
 
 func main() {
 	var cfgPath string
@@ -31,31 +40,16 @@ func main() {
 				return fmt.Errorf("serve 还没实现（计划二）")
 			},
 		},
-		&cobra.Command{
-			Use:   "add <book.pdf>",
-			Short: "把一本 PDF 做成内容包",
-			Args:  cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				if _, err := config.Load(cfgPath); err != nil {
-					return err
-				}
-				return fmt.Errorf("add 还没实现")
-			},
-		},
-		&cobra.Command{
-			Use:   "rebuild",
-			Short: "重跑某本书（可按章、按步骤）",
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				if _, err := config.Load(cfgPath); err != nil {
-					return err
-				}
-				return fmt.Errorf("rebuild 还没实现")
-			},
-		},
+		newAddCmd(&cfgPath),
+		newRebuildCmd(&cfgPath),
 	)
 
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "错误:", err)
+		var ee *exitError
+		if errors.As(err, &ee) {
+			os.Exit(ee.code)
+		}
 		os.Exit(1)
 	}
 }
