@@ -1,0 +1,94 @@
+package server
+
+import (
+	"io/fs"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/nzai/tingshu/internal/config"
+)
+
+// Server 把书库、认证与静态前端拼成一个 http.Handler。
+type Server struct {
+	cfg  *config.Config
+	auth *Authenticator
+	web  fs.FS
+}
+
+// New 建服务。
+func New(cfg *config.Config, auth *Authenticator, web fs.FS) *Server {
+	return &Server{cfg: cfg, auth: auth, web: web}
+}
+
+// Handler 组装路由与中间件。
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("/", s.handleIndex)
+	mux.HandleFunc("/api/library", s.handleLibrary)
+	mux.HandleFunc("/api/chapter", s.handleChapter)
+	mux.HandleFunc("/api/audio", s.handleAudio)
+	mux.HandleFunc("/api/fig", s.handleFigure)
+
+	return s.withAuth(mux)
+}
+
+// withAuth 处理 token 换 cookie，并校验其余请求。
+func (s *Server) withAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		now := time.Now()
+
+		if token := r.URL.Query().Get("token"); token != "" {
+			if !s.auth.CheckToken(token) {
+				http.Error(w, "token 不对", http.StatusUnauthorized)
+				return
+			}
+			http.SetCookie(w, &http.Cookie{
+				Name: cookieName, Value: s.auth.Issue(now),
+				Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
+				Secure: r.Header.Get("X-Forwarded-Proto") == "https",
+				MaxAge: int(s.auth.TTL.Seconds()),
+			})
+			// 把 token 从地址栏去掉
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		}
+
+		if c, err := r.Cookie(cookieName); err == nil && s.auth.Valid(c.Value, now) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		http.Error(w, "需要登录：用带 ?token= 的地址打开一次", http.StatusUnauthorized)
+	})
+}
+
+func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		s.serveAsset(w, r)
+		return
+	}
+	raw, err := fs.ReadFile(s.web, "index.html")
+	if err != nil {
+		http.Error(w, "前端没打包进来", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(raw)
+}
+
+func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, "/")
+	raw, err := fs.ReadFile(s.web, name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	switch {
+	case strings.HasSuffix(name, ".js"):
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	case strings.HasSuffix(name, ".css"):
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	}
+	w.Write(raw)
+}

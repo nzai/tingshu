@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>tingshu</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<aside id="sidebar">
+  <header>
+    <h1>听书</h1>
+    <button id="refresh" title="重新扫描书库">刷新</button>
+  </header>
+  <nav id="tree"><p class="hint">正在扫描书库…</p></nav>
+</aside>
+
+<main id="stage">
+  <header id="titlebar">
+    <h2 id="chapter-title">选一章开始</h2>
+    <span id="chapter-meta"></span>
+  </header>
+
+  <section id="reader"><p class="hint">左侧选一章。点开后会显示原文，声音跟着文字走。</p></section>
+
+  <footer id="player">
+    <div id="subtitle">—</div>
+    <div id="controls">
+      <button id="back15" title="后退 15 秒">−15s</button>
+      <button id="play" title="播放/暂停">▶</button>
+      <button id="fwd15" title="前进 15 秒">+15s</button>
+      <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="进度">
+      <span id="clock">00:00 / 00:00</span>
+    </div>
+  </footer>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>

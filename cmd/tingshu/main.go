@@ -7,7 +7,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/nzai/tingshu/internal/config"
 )
 
 // exitError 让命令自己决定退出码：2 = 参数问题，3 = 目标已存在。
@@ -30,16 +29,7 @@ func main() {
 	root.PersistentFlags().StringVar(&cfgPath, "config", "config.yaml", "配置文件路径")
 
 	root.AddCommand(
-		&cobra.Command{
-			Use:   "serve",
-			Short: "启动听书网站",
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				if _, err := config.Load(cfgPath); err != nil {
-					return err
-				}
-				return fmt.Errorf("serve 还没实现（计划二）")
-			},
-		},
+		newServeCmd(&cfgPath),
 		newAddCmd(&cfgPath),
 		newRebuildCmd(&cfgPath),
 		newVerifyCmd(&cfgPath),
