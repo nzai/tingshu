@@ -1,0 +1,19 @@
+addr: 127.0.0.1:3999
+data_dir: ./data
+auth:
+  token: ""
+llm:
+  base_url: http://127.0.0.1:3425/v1
+  model: opencode-go/deepseek-v4.1-flash
+  max_tokens: 32000
+  timeout: 15m
+tts:
+  default_engine: edge
+  workers: 2
+  engines:
+    - id: edge
+      type: exec
+      command: [/home/peter/projects/.audiobook/venv/bin/python, tools/edge_bridge.py]
+ffmpeg:
+  ffmpeg: ffmpeg
+  ffprobe: ffprobe

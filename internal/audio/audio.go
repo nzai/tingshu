@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -36,20 +37,29 @@ func Concat(ctx context.Context, ffmpeg string, files []string, out string) erro
 	if len(files) == 0 {
 		return fmt.Errorf("没有可拼接的文件")
 	}
-	list, err := os.CreateTemp("", "concat-*.txt")
+	// 清单文件放在输出目录里，不要用 /tmp：沙箱里子进程对 /tmp 的可见性
+	// 不保证，而工作目录一定可见。
+	listPath := out + ".concat.txt"
+	list, err := os.Create(listPath)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(list.Name())
+	defer os.Remove(listPath)
 	for _, f := range files {
-		if _, err := fmt.Fprintf(list, "file '%s'\n", f); err != nil {
+		// concat 分离器把相对路径按清单文件所在目录解析，所以这里必须转绝对路径
+		abs, err := filepath.Abs(f)
+		if err != nil {
+			list.Close()
+			return err
+		}
+		if _, err := fmt.Fprintf(list, "file '%s'\n", abs); err != nil {
 			list.Close()
 			return err
 		}
 	}
 	list.Close()
 	_, err = run(ctx, ffmpeg, "-y", "-v", "error", "-f", "concat", "-safe", "0",
-		"-i", list.Name(), "-c", "copy", out)
+		"-i", listPath, "-c", "copy", out)
 	return err
 }
 
