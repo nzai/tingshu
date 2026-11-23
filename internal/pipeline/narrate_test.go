@@ -64,7 +64,8 @@ func TestNarrateIncludesFigureCaptions(t *testing.T) {
 
 func TestAlignParsesJSON(t *testing.T) {
 	c := &fakeChatter{reply: "```json\n[{\"cue_start\":0,\"cue_end\":4,\"para\":0},{\"cue_start\":5,\"cue_end\":9,\"para\":1}]\n```"}
-	spans, err := Align(context.Background(), c, []string{"p0", "p1"}, []string{"a", "b"})
+	cues := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}
+	spans, err := Align(context.Background(), c, []string{"p0", "p1"}, cues)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,5 +206,46 @@ func TestSyncQualityThresholdsFromRealData(t *testing.T) {
 	ok, cov, gap := SyncQuality(spans, 16, 20)
 	if !ok {
 		t.Fatalf("覆盖 %.0f%% 空档 %d 应算 ok", cov*100, gap)
+	}
+}
+
+type retryChatter struct {
+	calls int
+	first string
+	then  string
+}
+
+func (r *retryChatter) Chat(_ context.Context, _, _ string) (string, error) {
+	r.calls++
+	if r.calls == 1 {
+		return r.first, nil
+	}
+	return r.then, nil
+}
+
+func TestAlignRepairsGapsWithASecondPass(t *testing.T) {
+	// 第一次只覆盖前 3 段，漏了 3~9 段；第二次补齐
+	c := &retryChatter{
+		first: `[{"cue_start":0,"cue_end":10,"para":0},{"cue_start":11,"cue_end":20,"para":1},{"cue_start":21,"cue_end":30,"para":2}]`,
+		then:  `[{"cue_start":0,"cue_end":3,"para":0},{"cue_start":4,"cue_end":6,"para":1},{"cue_start":7,"cue_end":9,"para":2},{"cue_start":10,"cue_end":12,"para":3},{"cue_start":13,"cue_end":15,"para":4},{"cue_start":16,"cue_end":18,"para":5},{"cue_start":19,"cue_end":21,"para":6},{"cue_start":22,"cue_end":24,"para":7},{"cue_start":25,"cue_end":27,"para":8},{"cue_start":28,"cue_end":30,"para":9}]`,
+	}
+	paras := make([]string, 10)
+	cues := make([]string, 31)
+	for i := range paras {
+		paras[i] = "段"
+	}
+	for i := range cues {
+		cues[i] = "句"
+	}
+	spans, err := Align(context.Background(), c, paras, cues)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.calls < 2 {
+		t.Fatal("对齐留了大洞时应该再试一次")
+	}
+	ok, cov, gap := SyncQuality(normalizeSpans(spans, len(cues), len(paras)), len(paras), len(cues))
+	if !ok {
+		t.Fatalf("第二次应该更好: ok=%v cov=%.2f gap=%d", ok, cov, gap)
 	}
 }

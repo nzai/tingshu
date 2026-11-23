@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"time"
+
+	"github.com/nzai/tingshu/internal/config"
 )
 
 var started = time.Now()
@@ -23,6 +25,14 @@ func twoDigits(n int) string {
 		return "0" + string(rune('0'+n))
 	}
 	return string(rune('0'+n/10)) + string(rune('0'+n%10))
+}
+
+func loadConfig(path string) (string, error) {
+	cfg, err := config.Load(path)
+	if err != nil {
+		return "", err
+	}
+	return cfg.DataDir, nil
 }
 
 func writeJSONFile(path string, v any) error {

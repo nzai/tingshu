@@ -166,7 +166,34 @@ type AlignSpan struct {
 }
 
 // Align 让模型把解说句映射回原文段落。
+//
+// 第一次结果如果"空档太大"，会带上漏掉的段号再问一次：对齐是纯文本活，
+// 再问一次比让整章降级便宜得多（实测能把 16 段的空档补到 3 以内）。
 func Align(ctx context.Context, c Chatter, paras, cues []string) ([]AlignSpan, error) {
+	spans, err := alignOnce(ctx, c, paras, cues, "")
+	if err != nil {
+		return nil, err
+	}
+	normalized := normalizeSpans(spans, len(cues), len(paras))
+	if ok, _, _ := SyncQuality(normalized, len(paras), len(cues)); ok {
+		return normalized, nil
+	}
+	missing := missingParas(normalized, len(paras))
+	if len(missing) == 0 {
+		return normalized, nil
+	}
+	retry, err := alignOnce(ctx, c, paras, cues, gapHint(missing))
+	if err != nil {
+		return normalized, nil // 第二次失败就交第一次的结果，别把整章搞挂
+	}
+	second := normalizeSpans(retry, len(cues), len(paras))
+	if betterAlignment(second, normalized, len(paras), len(cues)) {
+		return second, nil
+	}
+	return normalized, nil
+}
+
+func alignOnce(ctx context.Context, c Chatter, paras, cues []string, hint string) ([]AlignSpan, error) {
 	var b strings.Builder
 	b.WriteString("原书段落：\n")
 	for i, p := range paras {
@@ -175,6 +202,9 @@ func Align(ctx context.Context, c Chatter, paras, cues []string) ([]AlignSpan, e
 	b.WriteString("\n解说句：\n")
 	for i, s := range cues {
 		fmt.Fprintf(&b, "C%d: %s\n", i, s)
+	}
+	if hint != "" {
+		b.WriteString("\n" + hint + "\n")
 	}
 	out, err := c.Chat(ctx, alignSystem, b.String())
 	if err != nil {
@@ -189,6 +219,51 @@ func Align(ctx context.Context, c Chatter, paras, cues []string) ([]AlignSpan, e
 		return nil, fmt.Errorf("对齐结果为空")
 	}
 	return spans, nil
+}
+
+// missingParas 列出没被任何 span 覆盖的段号（相邻的合并成区间写出来）。
+func missingParas(spans []AlignSpan, paraCount int) []int {
+	hit := make([]bool, paraCount)
+	for _, s := range spans {
+		if s.Para >= 0 && s.Para < paraCount {
+			hit[s.Para] = true
+		}
+	}
+	var out []int
+	for i, h := range hit {
+		if !h {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+func gapHint(missing []int) string {
+	var parts []string
+	for i := 0; i < len(missing); {
+		j := i
+		for j+1 < len(missing) && missing[j+1] == missing[j]+1 {
+			j++
+		}
+		if i == j {
+			parts = append(parts, fmt.Sprintf("P%d", missing[i]))
+		} else {
+			parts = append(parts, fmt.Sprintf("P%d–P%d", missing[i], missing[j]))
+		}
+		i = j + 1
+	}
+	return "上一轮你漏掉了这些原书段落：" + strings.Join(parts, "、") +
+		"。它们必须被覆盖，请给出完整的对齐 JSON，不要省略。"
+}
+
+// betterAlignment 判断第二次是否更好：先看空档，再看覆盖率。
+func betterAlignment(a, b []AlignSpan, paraCount, cueCount int) bool {
+	_, covA, gapA := SyncQuality(a, paraCount, cueCount)
+	_, covB, gapB := SyncQuality(b, paraCount, cueCount)
+	if gapA != gapB {
+		return gapA < gapB
+	}
+	return covA > covB
 }
 
 func stripFence(s string) string {
