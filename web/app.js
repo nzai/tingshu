@@ -113,6 +113,9 @@ async function openChapter(book, num, btn) {
   ].filter(Boolean).join(" · ");
 
   render();
+  // 没选章节时不显示播放器；选了才出现
+  $("#player").hidden = false;
+  $("#view").hidden = false;
   if (window.innerWidth <= 760) document.body.classList.add("reading");
   audio.src = `/api/audio?${q}`;
   audio.load();
