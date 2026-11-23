@@ -1,0 +1,43 @@
+# tingshu 配置样例。复制成 config.yaml 再改。
+addr: 127.0.0.1:3999
+data_dir: ./data
+
+auth:
+  token: ""              # 留空 = 启动时随机生成并打印到日志
+  cookie_ttl: 2160h      # 90 天
+
+llm:
+  base_url: http://127.0.0.1:3425/v1
+  api_key: ""
+  model: opencode-go/deepseek-v4.1-flash
+  vision_model: ""       # 空 = 同 model
+  max_tokens: 32000
+  temperature: 0.7
+  timeout: 10m
+
+tts:
+  default_engine: edge
+  workers: 2             # 全局并发上限，别超过 2
+  engines:
+    - id: edge
+      type: exec
+      command: [/home/peter/projects/.audiobook/venv/bin/python, tools/edge_bridge.py]
+    # 第三方引擎示例：
+    # - id: my-cloud
+    #   type: exec
+    #   command: [/opt/my-tts/bin/my-tts]
+    # - id: some-http
+    #   type: http
+    #   base_url: http://127.0.0.1:5055
+
+limits:
+  upload_mb: 300
+
+poppler:
+  pdftotext: pdftotext
+  pdfimages: pdfimages
+  pdfinfo: pdfinfo
+
+ffmpeg:
+  ffmpeg: ffmpeg
+  ffprobe: ffprobe

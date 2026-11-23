@@ -305,8 +305,8 @@ poppler:
 ### 部署
 
 - `systemd --user` 单元 `tingshu.service`，`WorkingDirectory` 指向仓库，`ExecStart` 跑 `serve`。
-- nginx：新增 `books.smallbaby.vip` server 块，`proxy_pass http://127.0.0.1:3999`，`client_max_body_size 300m`，关闭 `proxy_buffering`（SSE 要实时），`proxy_read_timeout 3600s`。
-- 证书：`certbot --nginx -d books.smallbaby.vip`。这两步需要 sudo，由用户执行，我提供可直接粘贴的命令与配置。
+- nginx：新增 `tingshu.smallbaby.vip` server 块，`proxy_pass http://127.0.0.1:3999`，`client_max_body_size 300m`，关闭 `proxy_buffering`（SSE 要实时），`proxy_read_timeout 3600s`。
+- 证书：`certbot --nginx -d tingshu.smallbaby.vip`。这两步需要 sudo，由用户执行，我提供可直接粘贴的命令与配置。
 
 ### 迁移
 
