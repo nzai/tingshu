@@ -4,18 +4,34 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>tingshu</title>
+  <script>
+    // 首屏就把皮肤定下来，避免闪一下浅色再变深色
+    try { document.documentElement.dataset.theme = localStorage.getItem("theme") || "paper"; } catch (e) {}
+  </script>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#7c6647">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <aside id="sidebar">
   <header>
+    <img class="mark" src="/icon.svg" alt="">
     <h1>听书</h1>
     <span class="actions">
       <button id="import-btn" title="导入 PDF">＋ 导入</button>
       <button id="refresh" title="重新扫描书库">刷新</button>
+      <button id="theme-btn" title="换肤">皮肤</button>
       <button id="close-list" title="收起目录">收起</button>
     </span>
   </header>
+  <div id="theme-menu" hidden>
+    <button data-theme="paper"><i></i>素纸</button>
+    <button data-theme="sepia"><i></i>米黄</button>
+    <button data-theme="slate"><i></i>青灰</button>
+    <button data-theme="ink"><i></i>墨色</button>
+  </div>
   <form id="import" hidden>
     <p class="hint">导入一本 PDF。音频点开章节时才生成。</p>
     <input id="imp-author" placeholder="作者（留空读 PDF 元数据）">

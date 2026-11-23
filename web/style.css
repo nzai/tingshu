@@ -1,95 +1,128 @@
-:root{
-  --bg:#12141a; --bg2:#191c24; --line:#272c38; --fg:#e8eaf0; --dim:#8d95a6;
-  --accent:#7aa2ff; --hl:#1f2a44; --sub:#11131a;
+/* 四套皮肤，全部走 CSS 变量；默认"素纸"（浅色），不依赖 JS 也不会闪 */
+:root,[data-theme="paper"]{
+  --bg:#faf8f4; --bg2:#f2eee7; --line:#e3ddd2; --fg:#2b2926; --dim:#8a8478;
+  --accent:#8b7355; --hl:#efe6d3; --sub:#f7f4ee; --btn:#ece7de; --hover:#eee9df;
+  --body:#4a463f; --pagenum:#b3aa9b; --shadow:rgba(120,100,70,.10); color-scheme:light;
 }
+[data-theme="sepia"]{
+  --bg:#f4ecdc; --bg2:#ece2ce; --line:#ddcfb4; --fg:#3a3226; --dim:#8c7f68;
+  --accent:#96703c; --hl:#e7d6b8; --sub:#f0e7d5; --btn:#e6dac2; --hover:#e3d5bb;
+  --body:#4d4334; --pagenum:#b6a488; --shadow:rgba(120,95,50,.12); color-scheme:light;
+}
+[data-theme="slate"]{
+  --bg:#eef1f3; --bg2:#e5eaee; --line:#d2dae0; --fg:#26313a; --dim:#71808c;
+  --accent:#4f7186; --hl:#dbe6ed; --sub:#e9eef1; --btn:#dde5ea; --hover:#d8e0e6;
+  --body:#41505b; --pagenum:#9aabb6; --shadow:rgba(60,90,110,.12); color-scheme:light;
+}
+[data-theme="ink"]{
+  --bg:#1b1c1f; --bg2:#232529; --line:#33363c; --fg:#e6e4df; --dim:#9a978f;
+  --accent:#b9a47c; --hl:#332d23; --sub:#17181b; --btn:#2a2d33; --hover:#2b2e34;
+  --body:#cbcs; --body:#c9c6bf; --pagenum:#6c6a64; --shadow:rgba(0,0,0,.35); color-scheme:dark;
+}
+
 *{box-sizing:border-box}
-/* 关键：hidden 属性必须压过 #import 的 display:flex，否则导入表单永远显示，
-   在手机上会把目录整个挤出可视区（实测 Safari 就是这样） */
 [hidden]{display:none !important}
 html,body{margin:0;height:100%}
 body{
   background:var(--bg); color:var(--fg);
-  font:16px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;
-  display:grid; grid-template-columns:280px 1fr; height:100vh; overflow:hidden;
+  font:16px/1.85 -apple-system,"PingFang SC","Noto Sans CJK SC",system-ui,sans-serif;
+  display:grid; grid-template-columns:286px 1fr; height:100vh; height:100dvh; overflow:hidden;
+  -webkit-text-size-adjust:100%;
 }
-#sidebar{background:var(--bg2); border-right:1px solid var(--line); display:flex; flex-direction:column; overflow:hidden}
-#sidebar header{display:flex; align-items:center; justify-content:space-between; padding:14px 16px; border-bottom:1px solid var(--line)}
-#sidebar h1{font-size:15px; margin:0; letter-spacing:.08em; color:var(--dim)}
-#tree{overflow:auto; padding:8px 6px 24px}
-#tree details{margin:2px 0}
-#tree summary{cursor:pointer; padding:6px 10px; border-radius:6px; color:var(--fg); font-size:14px}
-#tree summary:hover{background:#20242e}
-#tree .book{margin-left:10px}
-#tree .ch{display:block; width:100%; text-align:left; background:none; border:0; color:var(--dim);
-  padding:5px 10px 5px 22px; border-radius:6px; font-size:13px; cursor:pointer; line-height:1.4}
-#tree .ch:hover{background:#20242e; color:var(--fg)}
-#tree .ch.active{background:var(--hl); color:var(--fg)}
-#tree .ch .dur{color:#5f6673; font-size:11px; margin-left:6px}
-#tree .ch.pending .dur::after{content:" · 待生成"; color:#8a7a3a}
+#sidebar{background:var(--bg2); border-right:1px solid var(--line); display:flex; flex-direction:column; overflow:hidden; position:relative}
+#sidebar header{display:flex; align-items:center; gap:6px; padding:14px 14px; border-bottom:1px solid var(--line)}
+#sidebar h1{font-size:14px; margin:0; letter-spacing:.14em; color:var(--dim); font-weight:500; flex:1}
+#sidebar .mark{width:20px; height:20px; border-radius:6px; display:block}
+#sidebar header button{
+  background:transparent; color:var(--dim); border:1px solid var(--line); border-radius:7px;
+  padding:4px 9px; font-size:12px; cursor:pointer;
+}
+#sidebar header button:hover{color:var(--fg); border-color:var(--accent)}
+#tree{overflow:auto; padding:8px 6px 28px; flex:1; min-height:0}
+#tree details{margin:1px 0}
+#tree summary{cursor:pointer; padding:6px 9px; border-radius:7px; color:var(--fg); font-size:13.5px; list-style:none}
+#tree summary::-webkit-details-marker{display:none}
+#tree summary::before{content:"›"; display:inline-block; width:12px; color:var(--dim); transition:transform .15s}
+#tree details[open]>summary::before{transform:rotate(90deg)}
+#tree summary:hover{background:var(--hover)}
+#tree .book{margin-left:12px}
+#tree .ch{display:block; width:100%; text-align:left; background:none; border:0; color:var(--body);
+  padding:5px 10px 5px 22px; border-radius:7px; font-size:12.8px; cursor:pointer; line-height:1.45}
+#tree .ch:hover{background:var(--hover); color:var(--fg)}
+#tree .ch.active{background:var(--hl); color:var(--fg); font-weight:600}
+#tree .ch .dur{color:var(--pagenum); font-size:11px; margin-left:6px; font-weight:400}
+#tree .ch.pending .dur::after{content:" · 待生成"; color:var(--accent)}
+
 #stage{display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden}
-#titlebar{padding:14px 28px; border-bottom:1px solid var(--line); display:flex; gap:14px; align-items:baseline}
-#titlebar h2{margin:0; font-size:16px; font-weight:600}
+#titlebar{padding:13px 30px; border-bottom:1px solid var(--line); display:flex; gap:14px; align-items:center}
+#titlebar h2{margin:0; font-size:16px; font-weight:600; letter-spacing:.01em}
 #chapter-meta{color:var(--dim); font-size:12px; flex:1}
-#view{background:#232836; color:var(--dim); border:1px solid var(--line); border-radius:6px; padding:5px 10px; font-size:12px; cursor:pointer}
-#reader{flex:1; overflow:auto; padding:24px 28px 40vh; scroll-behavior:smooth}
-#reader p{margin:0 0 1.1em; color:#c7ccd8; transition:color .2s, background .2s}
-#reader p.on{color:#fff; background:var(--hl); box-shadow:0 0 0 8px var(--hl); border-radius:4px}
-#reader figure{margin:1.2em 0}
-#reader figure img{max-width:100%; border-radius:8px; border:1px solid var(--line); background:#fff}
-#reader figcaption{color:var(--dim); font-size:12px; margin-top:6px}
-#reader .page{color:#4c525f; font-size:11px; margin-right:8px; user-select:none}
-#player{border-top:1px solid var(--line); background:var(--sub); padding:10px 20px 14px}
-#subtitle{min-height:1.6em; color:#dfe4ee; font-size:15px; padding:2px 0 10px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-#controls{display:flex; align-items:center; gap:12px}
-#controls button{background:#232836; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:8px 12px; cursor:pointer; font-size:13px}
-#controls button:hover{border-color:#3a4356}
-#play{min-width:64px; font-size:14px}
-#seek{flex:1; accent-color:var(--accent)}
-#clock{color:var(--dim); font-size:12px; font-variant-numeric:tabular-nums; min-width:96px; text-align:right}
-.hint{color:var(--dim); font-size:13px; padding:8px 10px}
+#view{background:transparent; color:var(--dim); border:1px solid var(--line); border-radius:7px; padding:5px 10px; font-size:12px; cursor:pointer}
+#view:hover{color:var(--fg); border-color:var(--accent)}
+
+#reader{flex:1; overflow:auto; padding:26px 30px 30vh; scroll-behavior:smooth}
+#reader p{margin:0 0 1.05em; color:var(--body); transition:color .18s, background .18s; border-radius:4px}
+#reader p.on{color:var(--fg); background:var(--hl); box-shadow:0 0 0 7px var(--hl)}
+#reader figure{margin:1.4em 0}
+#reader figure img{max-width:100%; border-radius:8px; border:1px solid var(--line); background:#fff; box-shadow:0 2px 10px var(--shadow)}
+#reader figcaption{color:var(--dim); font-size:12px; margin-top:7px; line-height:1.6}
+#reader .page{color:var(--pagenum); font-size:11px; margin-right:8px; user-select:none; font-variant-numeric:tabular-nums}
+.hint{color:var(--dim); font-size:13px; padding:10px}
+
+#player{border-top:1px solid var(--line); background:var(--sub); padding:10px 22px 14px}
+#subtitle{min-height:1.55em; color:var(--fg); font-size:14.5px; padding:2px 0 9px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; opacity:.9}
+#controls{display:flex; align-items:center; gap:11px}
+#controls button{background:var(--btn); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:7px 11px; cursor:pointer; font-size:12.5px}
+#controls button:hover{border-color:var(--accent)}
+#play{min-width:62px; font-size:13px !important}
+#seek{flex:1; accent-color:var(--accent); height:3px}
+#clock{color:var(--dim); font-size:11.5px; font-variant-numeric:tabular-nums; min-width:92px; text-align:right}
+
+/* 空状态 */
+.empty{max-width:660px; margin:5vh auto 0; padding:0 6px}
+.empty .logo{width:68px; height:68px; display:block; margin-bottom:16px; filter:drop-shadow(0 6px 18px var(--shadow))}
+.empty h3{font-size:17px; margin:0 0 20px; font-weight:600; letter-spacing:.02em}
+.empty .stats{display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:24px}
+.empty .stats div{background:var(--bg2); border:1px solid var(--line); border-radius:11px; padding:13px 8px; text-align:center}
+.empty .stats b{display:block; font-size:19px; color:var(--accent); font-variant-numeric:tabular-nums}
+.empty .stats span{display:block; font-size:11px; color:var(--dim); margin-top:5px}
+.empty .tips{margin:0; padding-left:17px; color:var(--body); font-size:13px; line-height:2.05}
+.empty .tips li::marker{color:var(--pagenum)}
+
+/* 主题菜单 */
+#theme-menu{position:absolute; right:10px; top:52px; z-index:30; background:var(--bg); border:1px solid var(--line);
+  border-radius:10px; padding:8px; display:grid; gap:4px; box-shadow:0 8px 26px var(--shadow); min-width:132px}
+#theme-menu button{display:flex; align-items:center; gap:8px; background:none; border:0; color:var(--fg);
+  font-size:13px; padding:7px 9px; border-radius:7px; cursor:pointer; text-align:left}
+#theme-menu button:hover{background:var(--hover)}
+#theme-menu i{width:14px; height:14px; border-radius:50%; border:1px solid var(--line); display:inline-block}
+#theme-menu button[data-theme="paper"] i{background:#faf8f4}
+#theme-menu button[data-theme="sepia"] i{background:#f4ecdc}
+#theme-menu button[data-theme="slate"] i{background:#eef1f3}
+#theme-menu button[data-theme="ink"] i{background:#1b1c1f}
+
+#import{padding:10px 14px; border-bottom:1px solid var(--line); display:flex; flex-direction:column; gap:8px}
+#import input{background:var(--bg); border:1px solid var(--line); color:var(--fg); border-radius:7px; padding:7px 9px; font-size:13px}
+#import .row{display:flex; gap:8px}
+#import button{flex:1; background:var(--btn); color:var(--fg); border:1px solid var(--line); border-radius:7px; padding:7px; cursor:pointer; font-size:13px}
+
 #open-list{display:none}
 #close-list{display:none}
-
 @media (max-width:760px){
-  /* 手机上不能再用两行网格：侧栏一隐藏，#stage 会落到 auto 高度那一行，
-     内容把整页顶高，播放器就被挤到屏幕外面去了（Safari 实测）。
-     改成纵向 flex，正文区自己滚动，播放器永远贴底。 */
-  body{display:flex; flex-direction:column; height:100vh; height:100dvh; overflow:hidden}
-  #sidebar{flex:0 0 auto; max-height:42vh; min-height:0}
+  body{display:flex; flex-direction:column}
+  #sidebar{flex:0 0 auto; max-height:44vh; min-height:0}
   #tree{flex:1; min-height:0; overflow:auto}
   #stage{flex:1 1 auto; min-height:0}
   #reader{flex:1 1 auto; min-height:0; overflow:auto; padding:16px 16px 20px}
   #player{flex:0 0 auto; padding-bottom:calc(14px + env(safe-area-inset-bottom))}
   #titlebar{padding:10px 14px}
-
-  /* 选中章节后收起目录，把屏幕让给正文；左上角留一个"目录"按钮回来 */
-  body.reading #sidebar{display:none}
-  body.reading #stage{flex:1 1 auto}
-  /* 手机上目录是抽屉：选中章节自动收起，"收起"按钮或左上角"目录"都能开合 */
-  #close-list{display:inline-block}
-  body.reading #open-list{display:block; position:fixed; left:12px; top:10px; z-index:20;
-    background:#232836; color:var(--fg); border:1px solid var(--line); border-radius:8px;
-    padding:6px 10px; font-size:12px}
-  body.reading #titlebar{padding-left:74px}
-}
-
-#sidebar header .actions{display:flex; gap:6px}
-#import{padding:10px 14px; border-bottom:1px solid var(--line); display:flex; flex-direction:column; gap:8px}
-#import input{background:#11141b; border:1px solid var(--line); color:var(--fg); border-radius:6px; padding:7px 9px; font-size:13px}
-#import .row{display:flex; gap:8px}
-#import button{flex:1; background:#232836; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:7px; cursor:pointer; font-size:13px}
-#tree .ch .build{color:#c9a227}
-
-.empty{max-width:640px; margin:6vh auto 0; padding:0 4px}
-.empty h3{font-size:18px; margin:0 0 18px; color:var(--fg)}
-.empty .stats{display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:22px}
-.empty .stats div{background:var(--bg2); border:1px solid var(--line); border-radius:10px; padding:12px 10px; text-align:center}
-.empty .stats b{display:block; font-size:20px; color:var(--accent); font-variant-numeric:tabular-nums}
-.empty .stats span{display:block; font-size:11px; color:var(--dim); margin-top:4px}
-.empty .tips{margin:0; padding-left:18px; color:var(--dim); font-size:13px; line-height:2}
-.empty .tips li::marker{color:#3d4454}
-@media (max-width:760px){
-  .empty{margin-top:12px}
+  .empty{margin-top:10px}
   .empty .stats{grid-template-columns:repeat(2,1fr)}
-  .empty .tips{font-size:12.5px; line-height:1.9}
+  .empty .tips{font-size:12.5px; line-height:1.95}
+  body.reading #sidebar{display:none}
+  #close-list{display:inline-block}
+  body.reading #open-list{display:block; position:fixed; left:12px; top:9px; z-index:20;
+    background:var(--btn); color:var(--fg); border:1px solid var(--line); border-radius:8px;
+    padding:6px 10px; font-size:12px}
+  body.reading #titlebar{padding-left:76px}
 }

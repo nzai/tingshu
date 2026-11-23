@@ -88,6 +88,7 @@ function renderEmpty(lib) {
   const hours = Math.floor(seconds / 3600), mins = Math.round((seconds % 3600) / 60);
   $("#reader").innerHTML = `
     <div class="empty">
+      <img class="logo" src="/icon.svg" alt="tingshu">
       <h3>选一章开始</h3>
       <div class="stats">
         <div><b>${books}</b><span>本书</span></div>
@@ -274,6 +275,20 @@ $("#back15").onclick = () => { audio.currentTime = Math.max(0, audio.currentTime
 $("#fwd15").onclick = () => { audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + 15); };
 $("#seek").oninput = (e) => { if (audio.duration) audio.currentTime = (e.target.value / 1000) * audio.duration; };
 $("#refresh").onclick = loadLibrary;
+
+// 换肤：四套变量，存 localStorage
+const themeMenu = $("#theme-menu");
+$("#theme-btn").onclick = () => { themeMenu.hidden = !themeMenu.hidden; };
+themeMenu.querySelectorAll("button").forEach((b) => {
+  b.onclick = () => {
+    document.documentElement.dataset.theme = b.dataset.theme;
+    try { localStorage.setItem("theme", b.dataset.theme); } catch (e) {}
+    themeMenu.hidden = true;
+  };
+});
+document.addEventListener("click", (e) => {
+  if (!themeMenu.hidden && !themeMenu.contains(e.target) && e.target.id !== "theme-btn") themeMenu.hidden = true;
+});
 $("#import-btn").onclick = () => { $("#import").hidden = false; };
 $("#imp-cancel").onclick = () => { $("#import").hidden = true; };
 $("#import").onsubmit = async (e) => {
