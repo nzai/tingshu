@@ -96,7 +96,8 @@ func ParseTOC(pages []string) ([]tocEntry, bool) {
 func DetectChapters(pages []string) ([]ChapterRange, bool) {
 	entries, ok := ParseTOC(pages)
 	if !ok {
-		return nil, false
+		// 没有干净目录的书（机翻版目录经常是坏的）：退回"找章首页顶部标题"。
+		return detectByHeadings(pages)
 	}
 	offset, ok := detectOffset(pages)
 	if !ok {
@@ -135,6 +136,81 @@ func DetectChapters(pages []string) ([]ChapterRange, bool) {
 		})
 	}
 	return chapters, true
+}
+
+// headingLine 匹配章首页顶部的标题行：CHAPTER 4 / SECTION 4 / 第 4 节。
+var headingLine = regexp.MustCompile(`(?i)^\s*(?:CHAPTER|SECTION|PART|第)\s*([0-9]{1,2}|[一二三四五六七八九十]{1,3})\s*(?:章|节|部)?\s*$`)
+
+// detectByHeadings 找不到目录时，靠章首页顶部的章号标题切章。
+// 不需要印刷页码偏移——用的是 PDF 页序本身。
+func detectByHeadings(pages []string) ([]ChapterRange, bool) {
+	type hit struct {
+		num  int
+		page int
+	}
+	var hits []hit
+	for i, page := range pages {
+		if i < 3 { // 跳过封面/版权页
+			continue
+		}
+		for _, line := range strings.Split(page, "\n")[:min(6, len(strings.Split(page, "\n")))] {
+			m := headingLine.FindStringSubmatch(strings.TrimSpace(line))
+			if m == nil {
+				continue
+			}
+			num := parseNum(m[1])
+			if num > 0 {
+				hits = append(hits, hit{num: num, page: i + 1})
+			}
+			break
+		}
+	}
+	if len(hits) < 2 {
+		return nil, false
+	}
+	var out []ChapterRange
+	for i, h := range hits {
+		end := len(pages)
+		if i+1 < len(hits) {
+			end = hits[i+1].page - 1
+		}
+		if end <= h.page {
+			continue
+		}
+		out = append(out, ChapterRange{Num: h.num, StartPage: h.page, EndPage: end})
+	}
+	if len(out) < 2 {
+		return nil, false
+	}
+	return out, true
+}
+
+func parseNum(s string) int {
+	if n, err := strconv.Atoi(s); err == nil {
+		return n
+	}
+	digits := map[rune]int{'一': 1, '二': 2, '三': 3, '四': 4, '五': 5,
+		'六': 6, '七': 7, '八': 8, '九': 9, '十': 10}
+	if s == "十" {
+		return 10
+	}
+	if strings.HasPrefix(s, "十") {
+		return 10 + digits[[]rune(s)[1]]
+	}
+	if strings.HasSuffix(s, "十") {
+		return digits[[]rune(s)[0]] * 10
+	}
+	if len([]rune(s)) == 2 {
+		return digits[[]rune(s)[0]]*10 + digits[[]rune(s)[1]]
+	}
+	return 0
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 // detectOffset 用运行页眉里的印刷页码反推 PDF 页序偏移，取众数。

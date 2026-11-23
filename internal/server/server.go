@@ -1,12 +1,16 @@
 package server
 
 import (
+	"context"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/nzai/tingshu/internal/config"
+	"github.com/nzai/tingshu/internal/pdf"
+	"github.com/nzai/tingshu/internal/pipeline"
 )
 
 // Server 把书库、认证与静态前端拼成一个 http.Handler。
@@ -14,11 +18,35 @@ type Server struct {
 	cfg  *config.Config
 	auth *Authenticator
 	web  fs.FS
+	ext  *pdf.Extractor
+	deps pipeline.Deps
+	jobs *Jobs
 }
 
 // New 建服务。
-func New(cfg *config.Config, auth *Authenticator, web fs.FS) *Server {
-	return &Server{cfg: cfg, auth: auth, web: web}
+func New(cfg *config.Config, auth *Authenticator, web fs.FS, deps pipeline.Deps) *Server {
+	s := &Server{cfg: cfg, auth: auth, web: web, ext: pdf.NewRunner(cfg.Poppler), deps: deps}
+	s.jobs = NewJobs(deps, s.runBuild)
+	return s
+}
+
+// runBuild 在 worker 里跑一章：懒生成的实际执行点。
+func (s *Server) runBuild(ctx context.Context, job *Job) {
+	bookDir, ok := s.resolveBook(job.Book)
+	if !ok {
+		s.jobs.Finish(job, fmt.Errorf("书不存在"))
+		return
+	}
+	deps := s.deps
+	deps.Node = func(phase string, ch, total, sub, subTotal int) {
+		if subTotal > 0 {
+			s.jobs.Update(job, fmt.Sprintf("%s %d/%d", phase, sub, subTotal))
+			return
+		}
+		s.jobs.Update(job, phase)
+	}
+	err := pipeline.Build(ctx, deps, bookDir, pipeline.Options{OnlyChapter: job.Chapter})
+	s.jobs.Finish(job, err)
 }
 
 // Handler 组装路由与中间件。
@@ -30,6 +58,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/chapter", s.handleChapter)
 	mux.HandleFunc("/api/audio", s.handleAudio)
 	mux.HandleFunc("/api/fig", s.handleFigure)
+	mux.HandleFunc("/api/books", s.handleUpload)
+	mux.HandleFunc("/api/build", s.handleBuild)
+	mux.HandleFunc("/api/job", s.handleJob)
 
 	return s.withAuth(mux)
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nzai/tingshu/internal/config"
+	"github.com/nzai/tingshu/internal/pipeline"
 )
 
 func testServer(t *testing.T) (*Server, *Authenticator, string) {
@@ -37,7 +38,7 @@ func testServer(t *testing.T) (*Server, *Authenticator, string) {
 		t.Fatal(err)
 	}
 	webFS := fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>ok</html>")}}
-	return New(cfg, auth, webFS), auth, bookDir
+	return New(cfg, auth, webFS, pipeline.Deps{}), auth, bookDir
 }
 
 func TestTokenExchangeSetsCookie(t *testing.T) {

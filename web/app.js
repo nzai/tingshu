@@ -36,7 +36,7 @@ async function loadLibrary() {
           btn.dataset.book = b.id;
           btn.dataset.num = ch.num;
           btn.innerHTML = `${ch.num}. ${ch.title}<span class="dur">${ch.seconds ? fmt(ch.seconds) : ""}</span>`;
-          btn.onclick = () => openChapter(b.id, ch.num, btn);
+          btn.onclick = () => (ch.ready ? openChapter(b.id, ch.num, btn) : startBuild(b.id, ch.num, btn));
           bd.appendChild(btn);
         }
         ad.appendChild(bd);
@@ -46,6 +46,24 @@ async function loadLibrary() {
   } catch (e) {
     tree.innerHTML = `<p class="hint">扫描失败：${e}</p>`;
   }
+}
+
+async function startBuild(book, num, btn) {
+  btn.classList.add("active");
+  btn.innerHTML = `${num}. 排队中…`;
+  const res = await fetch("/api/build", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ book, n: num }) });
+  if (!res.ok) { btn.innerHTML = `${num}. 启动失败`; return; }
+  const job = await res.json();
+  const poll = async () => {
+    const st = await (await fetch(`/api/job?id=${job.id}`)).json();
+    const title = btn.querySelector(".t")?.textContent || `${num}.`;
+    btn.innerHTML = `${num}. ${st.done ? (st.err ? "失败" : "好了") : st.phase} <span class="dur build"></span>`;
+    if (!st.done) { setTimeout(poll, 2000); return; }
+    if (st.err) { btn.innerHTML = `${num}. 生成失败`; btn.title = st.err; return; }
+    await loadLibrary();
+  };
+  setTimeout(poll, 1200);
 }
 
 async function openChapter(book, num, btn) {

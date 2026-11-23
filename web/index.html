@@ -10,8 +10,22 @@
 <aside id="sidebar">
   <header>
     <h1>听书</h1>
-    <button id="refresh" title="重新扫描书库">刷新</button>
+    <span class="actions">
+      <button id="import-btn" title="导入 PDF">＋ 导入</button>
+      <button id="refresh" title="重新扫描书库">刷新</button>
+    </span>
   </header>
+  <form id="import" hidden>
+    <p class="hint">导入一本 PDF。音频点开章节时才生成。</p>
+    <input id="imp-author" placeholder="作者（留空读 PDF 元数据）">
+    <input id="imp-title" placeholder="书名（留空读 PDF 元数据）">
+    <input id="imp-file" type="file" accept="application/pdf">
+    <div class="row">
+      <button type="submit">开始导入</button>
+      <button type="button" id="imp-cancel">取消</button>
+    </div>
+    <p id="imp-msg" class="hint"></p>
+  </form>
   <nav id="tree"><p class="hint">正在扫描书库…</p></nav>
 </aside>
 

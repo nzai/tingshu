@@ -32,11 +32,19 @@ func NewAuthenticator(token string, dataDir string, ttl time.Duration) (*Authent
 		ttl = 2160 * time.Hour
 	}
 	if token == "" {
-		raw := make([]byte, 16)
-		if _, err := rand.Read(raw); err != nil {
-			return nil, err
+		// 持久化随机 token：否则每次重启地址都变，手机上的书签就废了
+		path := filepath.Join(dataDir, ".token")
+		if raw, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+			token = strings.TrimSpace(string(raw))
+		} else {
+			buf := make([]byte, 16)
+			if _, err := rand.Read(buf); err != nil {
+				return nil, err
+			}
+			token = hex.EncodeToString(buf)
+			_ = os.MkdirAll(dataDir, 0o755)
+			_ = os.WriteFile(path, []byte(token), 0o600)
 		}
-		token = hex.EncodeToString(raw)
 	}
 	secret, err := loadSecret(filepath.Join(dataDir, ".secret"))
 	if err != nil {

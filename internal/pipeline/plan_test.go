@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -99,5 +100,29 @@ func TestDetectChaptersRefusesWithoutTOC(t *testing.T) {
 	}
 	if _, ok := DetectChapters(pages); ok {
 		t.Fatal("没有目录时应返回 false，而不是猜")
+	}
+}
+
+func TestDetectChaptersFallsBackToHeadings(t *testing.T) {
+	pages := make([]string, 200)
+	for i := range pages {
+		pages[i] = "正文"
+	}
+	// 一本没有干净目录的书：只有章首页顶部的 SECTION n
+	for num, page := range map[int]int{1: 10, 2: 30, 3: 55} {
+		pages[page-1] = fmt.Sprintf("SECTION %d\n正文", num)
+	}
+	chapters, ok := DetectChapters(pages)
+	if !ok {
+		t.Fatal("没有目录但有章首页时也应该能切章")
+	}
+	if len(chapters) != 3 {
+		t.Fatalf("chapters = %d", len(chapters))
+	}
+	if chapters[0].StartPage != 10 || chapters[1].StartPage != 30 || chapters[2].StartPage != 55 {
+		t.Fatalf("区间不对: %+v", chapters)
+	}
+	if chapters[2].EndPage != 200 {
+		t.Fatalf("最后一章应到书末: %d", chapters[2].EndPage)
 	}
 }

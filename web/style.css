@@ -48,3 +48,10 @@ body{
   #sidebar{max-height:34vh}
   #reader{padding:16px 16px 30vh}
 }
+
+#sidebar header .actions{display:flex; gap:6px}
+#import{padding:10px 14px; border-bottom:1px solid var(--line); display:flex; flex-direction:column; gap:8px}
+#import input{background:#11141b; border:1px solid var(--line); color:var(--fg); border-radius:6px; padding:7px 9px; font-size:13px}
+#import .row{display:flex; gap:8px}
+#import button{flex:1; background:#232836; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:7px; cursor:pointer; font-size:13px}
+#tree .ch .build{color:#c9a227}

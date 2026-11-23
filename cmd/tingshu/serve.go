@@ -9,6 +9,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nzai/tingshu/internal/config"
+	"github.com/nzai/tingshu/internal/llm"
+	"github.com/nzai/tingshu/internal/pdf"
+	"github.com/nzai/tingshu/internal/pipeline"
+	"github.com/nzai/tingshu/internal/tts"
 	"github.com/nzai/tingshu/internal/server"
 	"github.com/nzai/tingshu/web"
 )
@@ -32,7 +36,19 @@ func runServe(cfgPath string) error {
 	if err != nil {
 		return err
 	}
-	srv := server.New(cfg, auth, web.FS)
+	engines, err := tts.Build(cfg.TTS)
+	if err != nil {
+		return err
+	}
+	engine, err := tts.Pick(engines, cfg.TTS.DefaultEngine)
+	if err != nil {
+		return err
+	}
+	deps := pipeline.Deps{
+		LLM: llm.New(cfg.LLM), PDF: pdf.NewRunner(cfg.Poppler), TTS: engine,
+		Workers: cfg.TTS.Workers, FFmpeg: cfg.FFmpeg.FFmpeg, FFprobe: cfg.FFmpeg.FFprobe,
+	}
+	srv := server.New(cfg, auth, web.FS, deps)
 
 	host, port, _ := net.SplitHostPort(cfg.Addr)
 	if host == "" || host == "0.0.0.0" || host == "::" {
