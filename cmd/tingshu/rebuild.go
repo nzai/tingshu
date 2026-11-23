@@ -8,11 +8,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nzai/tingshu/internal/config"
-	"github.com/nzai/tingshu/internal/llm"
-	"github.com/nzai/tingshu/internal/pdf"
 	"github.com/nzai/tingshu/internal/pipeline"
 	"github.com/nzai/tingshu/internal/library"
-	"github.com/nzai/tingshu/internal/tts"
 )
 
 func newRebuildCmd(cfgPath *string) *cobra.Command {
@@ -44,24 +41,11 @@ func runRebuild(cfgPath, bookID string, chapter int, from string) error {
 		return fmt.Errorf("找不到这本书：%s", bookID)
 	}
 
-	engines, err := tts.Build(cfg.TTS)
+	deps, err := newDeps(cfg, func(phase string, ch, total, sub, subTotal int) {
+		fmt.Fprintf(os.Stderr, "\r%s  %d/%d 章  %s", phase, ch, total, elapsed())
+	})
 	if err != nil {
 		return err
-	}
-	engine, err := tts.Pick(engines, cfg.TTS.DefaultEngine)
-	if err != nil {
-		return err
-	}
-	deps := pipeline.Deps{
-		LLM:     llm.New(cfg.LLM),
-		PDF:     pdf.NewRunner(cfg.Poppler),
-		TTS:     engine,
-		Workers: cfg.TTS.Workers,
-		FFmpeg:  cfg.FFmpeg.FFmpeg,
-		FFprobe: cfg.FFmpeg.FFprobe,
-		Node: func(phase string, ch, total, sub, subTotal int) {
-			fmt.Fprintf(os.Stderr, "\r%s  %d/%d 章  %s", phase, ch, total, elapsed())
-		},
 	}
 	return pipeline.Build(context.Background(), deps, bookDir,
 		pipeline.Options{OnlyChapter: chapter, From: from})

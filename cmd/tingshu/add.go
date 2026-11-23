@@ -12,7 +12,6 @@ import (
 	"github.com/nzai/tingshu/internal/library"
 	"github.com/nzai/tingshu/internal/pdf"
 	"github.com/nzai/tingshu/internal/pipeline"
-	"github.com/nzai/tingshu/internal/tts"
 
 	"github.com/nzai/tingshu/internal/util"
 )
@@ -81,27 +80,15 @@ func runAdd(cfgPath, pdfPath string, f *addFlags) error {
 		return err
 	}
 
-	engines, err := tts.Build(cfg.TTS)
+	deps, err := newDeps(cfg, func(phase string, ch, total, sub, subTotal int) {
+		if subTotal > 0 {
+			fmt.Fprintf(os.Stderr, "\r%s  %d/%d 章  %d/%d  %s", phase, ch, total, sub, subTotal, elapsed())
+			return
+		}
+		fmt.Fprintf(os.Stderr, "\r%s  %d/%d 章  %s", phase, ch, total, elapsed())
+	})
 	if err != nil {
 		return err
-	}
-	engine, err := tts.Pick(engines, engineID)
-	if err != nil {
-		return err
-	}
-	deps := pipeline.Deps{
-		PDF:     runner,
-		TTS:     engine,
-		Workers: cfg.TTS.Workers,
-		FFmpeg:  cfg.FFmpeg.FFmpeg,
-		FFprobe: cfg.FFmpeg.FFprobe,
-		Node: func(phase string, ch, total, sub, subTotal int) {
-			if subTotal > 0 {
-				fmt.Fprintf(os.Stderr, "\r%s  %d/%d 章  %d/%d  %s", phase, ch, total, sub, subTotal, elapsed())
-			} else {
-				fmt.Fprintf(os.Stderr, "\r%s  %d/%d 章  %s", phase, ch, total, elapsed())
-			}
-		},
 	}
 	fmt.Fprintf(os.Stderr, "导入：%s / %s\n", author, title)
 	n, err := pipeline.EnsureChapters(context.Background(), deps, book.Dir, f.pages)

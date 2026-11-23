@@ -6,6 +6,10 @@ import (
 	"time"
 
 	"github.com/nzai/tingshu/internal/config"
+	"github.com/nzai/tingshu/internal/llm"
+	"github.com/nzai/tingshu/internal/pdf"
+	"github.com/nzai/tingshu/internal/pipeline"
+	"github.com/nzai/tingshu/internal/tts"
 )
 
 var started = time.Now()
@@ -41,4 +45,26 @@ func writeJSONFile(path string, v any) error {
 		return err
 	}
 	return os.WriteFile(path, append(raw, '\n'), 0o644)
+}
+
+// newDeps 装配流水线依赖。add / rebuild / serve 三个命令以前各写一遍，
+// 现在只有这里一处（顺带保证三者的并发、ffmpeg 路径、默认引擎完全一致）。
+func newDeps(cfg *config.Config, node func(phase string, ch, total, sub, subTotal int)) (pipeline.Deps, error) {
+	engines, err := tts.Build(cfg.TTS)
+	if err != nil {
+		return pipeline.Deps{}, err
+	}
+	engine, err := tts.Pick(engines, cfg.TTS.DefaultEngine)
+	if err != nil {
+		return pipeline.Deps{}, err
+	}
+	return pipeline.Deps{
+		LLM:     llm.New(cfg.LLM),
+		PDF:     pdf.NewRunner(cfg.Poppler),
+		TTS:     engine,
+		Workers: cfg.TTS.Workers,
+		FFmpeg:  cfg.FFmpeg.FFmpeg,
+		FFprobe: cfg.FFmpeg.FFprobe,
+		Node:    node,
+	}, nil
 }
