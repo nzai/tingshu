@@ -3,9 +3,11 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/nzai/tingshu/internal/llm"
+	"github.com/nzai/tingshu/internal/pdf"
 )
 
 type fakeChatter struct {
@@ -121,5 +123,21 @@ func TestNormalizeSpansClampsOutOfRange(t *testing.T) {
 		if s.Para < 0 || s.Para > 2 {
 			t.Fatalf("para 越界: %+v", s)
 		}
+	}
+}
+
+func TestTextWithFiguresPlacesCaptionAtItsPage(t *testing.T) {
+	paras := []pdf.SourcePara{
+		{Page: 1, Text: "第一页正文。"},
+		{Page: 2, Text: "第二页正文。"},
+		{Page: 3, Text: "第三页正文。"},
+	}
+	figs := []Figure{{Page: 2, Caption: "图上是一条 200 日均线。"}}
+	out := textWithFigures(paras, figs)
+	first := strings.Index(out, "第二页正文。")
+	marker := strings.Index(out, "图注：图上是一条")
+	third := strings.Index(out, "第三页正文。")
+	if !(first < marker && marker < third) {
+		t.Fatalf("图注位置不对: %q", out)
 	}
 }

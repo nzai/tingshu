@@ -25,11 +25,18 @@ type RawFigure struct {
 	Height int
 }
 
+// SourcePara 是带页码的一段原文。页码让图注能插到对的位置。
+type SourcePara struct {
+	Page int
+	Text string
+}
+
 // Runner 是流水线需要的那几个能力。
 type Runner interface {
 	PageCount(ctx context.Context, path string) (int, error)
 	Pages(ctx context.Context, path string, start, end int) ([]string, error)
 	Text(ctx context.Context, path string, start, end int) (string, error)
+	Paragraphs(ctx context.Context, path string, start, end int) ([]SourcePara, error)
 	ExtractFigures(ctx context.Context, path string, start, end int, outDir string) ([]RawFigure, error)
 }
 
@@ -172,6 +179,26 @@ func (e *Extractor) PageCount(ctx context.Context, path string) (int, error) {
 		}
 	}
 	return 0, fmt.Errorf("pdfinfo 输出里没有 Pages")
+}
+
+// Paragraphs 返回带页码的段落，供写稿与图注定位用。
+func (e *Extractor) Paragraphs(ctx context.Context, path string, start, end int) ([]SourcePara, error) {
+	raws, err := e.Pages(ctx, path, start, end)
+	if err != nil {
+		return nil, err
+	}
+	headers := frequentHeaders(raws)
+	var out []SourcePara
+	for i, raw := range raws {
+		page := start + i
+		cleaned := CleanPageWithHeaders(raw, headers)
+		for _, block := range strings.Split(cleaned, "\n\n") {
+			if t := strings.TrimSpace(block); t != "" {
+				out = append(out, SourcePara{Page: page, Text: t})
+			}
+		}
+	}
+	return out, nil
 }
 
 // Pages 返回每页的原始文本（未清洗），供章节识别用。

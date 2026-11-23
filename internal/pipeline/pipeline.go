@@ -185,7 +185,12 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 
 	// 1) 抽文 + 抽图 + 图注
 	report("extracting", ch.Num, 0, 0)
-	text, err := deps.PDF.Text(ctx, filepath.Join(bookDir, "source.pdf"), start, end)
+	pdfPath := filepath.Join(bookDir, "source.pdf")
+	sourceParas, err := deps.PDF.Paragraphs(ctx, pdfPath, start, end)
+	if err != nil {
+		return err
+	}
+	text, err := deps.PDF.Text(ctx, pdfPath, start, end)
 	if err != nil {
 		return err
 	}
@@ -215,7 +220,7 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 	}
 	_ = cache.Save(bookDir)
 	paras := splitParagraphs(text)
-	_ = writeJSON(filepath.Join(chDir, "source.json"), buildSource(paras, figs, start))
+	_ = writeJSON(filepath.Join(chDir, "source.json"), buildSource(sourceParas, figs))
 
 	// 2) 写稿（已有稿子且不是从 narrate 重跑，就直接复用，别白花一次模型调用）
 	report("narrating", ch.Num, 0, 0)
@@ -299,17 +304,26 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 	return nil
 }
 
-func buildSource(paras []string, figs []Figure, page int) []map[string]any {
+func buildSource(paras []pdf.SourcePara, figs []Figure) []map[string]any {
 	out := make([]map[string]any, 0, len(paras))
 	for _, p := range paras {
-		out = append(out, map[string]any{"page": page, "text": p, "figs": []any{}})
+		out = append(out, map[string]any{"page": p.Page, "text": p.Text, "figs": []any{}})
 	}
+	// 图挂到"它所在页的最后一段"上，前端渲染时就在正文对应位置出现
 	for _, f := range figs {
-		if len(out) == 0 {
-			out = append(out, map[string]any{"page": f.Page, "text": "", "figs": []any{}})
+		target := -1
+		for i, p := range paras {
+			if p.Page <= f.Page {
+				target = i
+			}
 		}
-		last := out[len(out)-1]
-		last["figs"] = append(last["figs"].([]any), map[string]string{
+		if target < 0 {
+			if len(out) == 0 {
+				out = append(out, map[string]any{"page": f.Page, "text": "", "figs": []any{}})
+			}
+			target = 0
+		}
+		out[target]["figs"] = append(out[target]["figs"].([]any), map[string]string{
 			"file": f.Name, "caption": f.Caption, "page": strconv.Itoa(f.Page),
 		})
 	}

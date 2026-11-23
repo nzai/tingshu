@@ -74,3 +74,20 @@ func TestRunnerExtractFiguresOnTextOnlyPDF(t *testing.T) {
 		t.Fatalf("纯文字 PDF 不该抽到图，得到 %+v", figs)
 	}
 }
+
+func TestParagraphsCarryPageNumbers(t *testing.T) {
+	r := NewRunner(config.Poppler{})
+	paras, err := r.Paragraphs(context.Background(), "testdata/mini.pdf", 1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paras) < 2 {
+		t.Fatalf("paras = %d", len(paras))
+	}
+	if paras[0].Page != 1 || paras[1].Page != 2 {
+		t.Fatalf("页码不对: %+v", paras)
+	}
+	if !strings.Contains(paras[1].Text, "PAGE TWO") {
+		t.Fatalf("第二页正文: %q", paras[1].Text)
+	}
+}

@@ -27,6 +27,13 @@ func (fakePDF) Text(_ context.Context, _ string, start, end int) (string, error)
 	return "第一章段落一。\n\n第一章段落二。", nil
 }
 
+func (fakePDF) Paragraphs(_ context.Context, _ string, start, end int) ([]pdf.SourcePara, error) {
+	if start >= 3 {
+		return []pdf.SourcePara{{Page: start, Text: "第二章段落一。"}, {Page: end, Text: "第二章段落二。"}}, nil
+	}
+	return []pdf.SourcePara{{Page: start, Text: "第一章段落一。"}, {Page: end, Text: "第一章段落二。"}}, nil
+}
+
 func (fakePDF) ExtractFigures(context.Context, string, int, int, string) ([]pdf.RawFigure, error) {
 	return nil, nil
 }

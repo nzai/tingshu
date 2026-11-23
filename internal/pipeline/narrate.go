@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"github.com/nzai/tingshu/internal/pdf"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -13,6 +14,7 @@ type ChapterInput struct {
 	Num     int
 	TitleEN string
 	Text    string
+	Paras   []pdf.SourcePara // 有页码的段落，用来把图注插到对的位置
 	Figures []Figure
 }
 
@@ -28,12 +30,15 @@ func Narrate(ctx context.Context, c Chatter, in ChapterInput) (string, string, e
 		"Trade Like a Stock Market Wizard", in.Num, pagesLabel(in), targetChars(in))
 
 	text := in.Text
-	for _, f := range in.Figures {
-		marker := fmt.Sprintf("[图｜第%d页] 图注：%s", f.Page, f.Caption)
-		if f.Caption == "" {
-			continue
+	if len(in.Paras) > 0 {
+		text = textWithFigures(in.Paras, in.Figures)
+	} else {
+		for _, f := range in.Figures {
+			if f.Caption == "" {
+				continue
+			}
+			text += fmt.Sprintf("\n\n[图｜第%d页] 图注：%s", f.Page, f.Caption)
 		}
-		text = injectFigure(text, f.Page, marker)
 	}
 	b.WriteString("原文如下：\n<<<\n")
 	b.WriteString(text)
@@ -60,9 +65,43 @@ func targetChars(in ChapterInput) int {
 	return n
 }
 
-// injectFigure 把图注插到该页正文之前，让模型在读到那一页时就知道有图。
-func injectFigure(text string, page int, marker string) string {
-	return text + "\n\n" + marker
+// textWithFigures 把每张图的图注插在"它所在页的最后一段"之后，
+// 这样模型读到那一页时就知道手边有哪张图，而不是在文末看到一堆积压的图注。
+func textWithFigures(paras []pdf.SourcePara, figs []Figure) string {
+	byPage := map[int][]Figure{}
+	for _, f := range figs {
+		if f.Caption != "" {
+			byPage[f.Page] = append(byPage[f.Page], f)
+		}
+	}
+	var b strings.Builder
+	lastPage := 0
+	flushPage := func(page int) {
+		for _, f := range byPage[page] {
+			fmt.Fprintf(&b, "\n\n[图｜第%d页] 图注：%s", f.Page, f.Caption)
+		}
+		delete(byPage, page)
+	}
+	for _, p := range paras {
+		if p.Page != lastPage {
+			if lastPage > 0 {
+				flushPage(lastPage)
+			}
+			lastPage = p.Page
+		}
+		b.WriteString(p.Text)
+		b.WriteString("\n\n")
+	}
+	if lastPage > 0 {
+		flushPage(lastPage)
+	}
+	// 页码对不上的图（极少见）兜底放末尾
+	for _, pending := range byPage {
+		for _, f := range pending {
+			fmt.Fprintf(&b, "\n\n[图｜第%d页] 图注：%s", f.Page, f.Caption)
+		}
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // ParseScript 拆出 TITLE 行与正文。
