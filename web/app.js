@@ -163,11 +163,7 @@ async function openChapter(book, num, btn) {
 
   const meta = data.meta || {};
   state.meta = meta;
-  $("#chapter-title").textContent = `${meta.num}. ${meta.title}`;
-  $("#chapter-meta").textContent = [
-    meta.pages ? `原书 ${meta.pages[0]}–${meta.pages[1]} 页` : "",
-    meta.duration_seconds ? fmt(meta.duration_seconds) : "",
-  ].filter(Boolean).join(" · ");
+  renderBar(meta);
 
   render();
   $("#player").hidden = false;
@@ -181,6 +177,25 @@ async function openChapter(book, num, btn) {
       $("#subtitle").textContent = "这一章还没有音频，点章节会先生成";
     });
   }
+}
+
+// 标题栏的标题/副标题在两处用到（打开章节、从换肤页回来），抽出来免得漂移
+function renderBar(m) {
+  if (!m) {
+    $("#chapter-title").textContent = "选一章开始";
+    $("#chapter-meta").textContent = "";
+    $("#view").hidden = true;
+    $("#player").hidden = true;
+    return;
+  }
+  $("#chapter-title").textContent = `${m.num}. ${m.title}`;
+  $("#chapter-meta").textContent = [
+    m.pages ? `原书 ${m.pages[0]}–${m.pages[1]} 页` : "",
+    m.duration_seconds ? fmt(m.duration_seconds) : "",
+  ].filter(Boolean).join(" · ");
+  $("#view").hidden = false;
+  $("#player").hidden = false;
+  $("#view").textContent = state.view === "source" ? "看讲解" : "看原文";
 }
 
 function renderThemePanel() {
@@ -227,24 +242,7 @@ function renderThemePanel() {
 }
 
 // 从换肤面板回到章节时，把标题栏和播放条恢复
-function restoreBar() {
-  const m = state.meta;
-  if (m) {
-    $("#chapter-title").textContent = `${m.num}. ${m.title}`;
-    $("#chapter-meta").textContent = [
-      m.pages ? `原书 ${m.pages[0]}–${m.pages[1]} 页` : "",
-      m.duration_seconds ? fmt(m.duration_seconds) : "",
-    ].filter(Boolean).join(" · ");
-    $("#view").hidden = false;
-    $("#player").hidden = false;
-    $("#view").textContent = state.view === "source" ? "看讲解" : "看原文";
-  } else {
-    $("#chapter-title").textContent = "选一章开始";
-    $("#chapter-meta").textContent = "";
-    $("#view").hidden = true;
-    $("#player").hidden = true;
-  }
-}
+function restoreBar() { renderBar(state.meta); }
 
 function renderThemePreview() {
   const box = $("#theme-preview");
@@ -484,10 +482,7 @@ audio.addEventListener("error", () => {
 });
 audio.addEventListener("play", updateClock);
 audio.addEventListener("pause", updateClock);
-audio.addEventListener("timeupdate", () => {
-  $("#seek").value = Math.min(1000, (audio.currentTime / (audio.duration || 1)) * 1000);
-  updateClock();
-});
+// 进度条与时间由 tick() 每帧更新，这里不需要再写一遍
 setInterval(savePosition, 5000);
 window.addEventListener("beforeunload", savePosition);
 
