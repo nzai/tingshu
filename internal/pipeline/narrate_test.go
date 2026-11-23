@@ -93,3 +93,33 @@ func TestSyncQuality(t *testing.T) {
 		t.Fatalf("ok=%v gap=%d", ok2, gap2)
 	}
 }
+
+func TestNormalizeSpansFillsCueGaps(t *testing.T) {
+	// 模型只给了 0-3 和 8-9，中间断了，尾巴也少了
+	spans := []AlignSpan{{0, 3, 0}, {8, 9, 2}}
+	out := normalizeSpans(spans, 12, 5)
+	if out[0].CueStart != 0 {
+		t.Fatalf("首句应从 0 开始: %+v", out)
+	}
+	covered := map[int]bool{}
+	for _, s := range out {
+		for c := s.CueStart; c <= s.CueEnd; c++ {
+			covered[c] = true
+		}
+	}
+	for c := 0; c < 12; c++ {
+		if !covered[c] {
+			t.Fatalf("cue %d 没被覆盖: %+v", c, out)
+		}
+	}
+}
+
+func TestNormalizeSpansClampsOutOfRange(t *testing.T) {
+	spans := []AlignSpan{{0, 2, -1}, {3, 4, 99}}
+	out := normalizeSpans(spans, 5, 3)
+	for _, s := range out {
+		if s.Para < 0 || s.Para > 2 {
+			t.Fatalf("para 越界: %+v", s)
+		}
+	}
+}

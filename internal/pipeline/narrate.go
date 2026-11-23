@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -163,4 +164,57 @@ func SyncQuality(spans []AlignSpan, paraCount, cueCount int) (ok bool, coverage 
 		i = j
 	}
 	return coverage >= 0.70 && maxGap <= 3, coverage, maxGap
+}
+
+// normalizeSpans 把模型给的对齐结果收拾成"每句解说都有归属"：
+// 排序、夹紧到合法范围、把空洞填给前一段（开头的空洞填给后一段）。
+func normalizeSpans(spans []AlignSpan, cueCount, paraCount int) []AlignSpan {
+	if cueCount <= 0 || paraCount <= 0 {
+		return nil
+	}
+	cleaned := make([]AlignSpan, 0, len(spans))
+	for _, s := range spans {
+		if s.CueStart < 0 {
+			s.CueStart = 0
+		}
+		if s.CueEnd >= cueCount {
+			s.CueEnd = cueCount - 1
+		}
+		if s.CueStart > s.CueEnd {
+			continue
+		}
+		if s.Para < 0 {
+			s.Para = 0
+		}
+		if s.Para >= paraCount {
+			s.Para = paraCount - 1
+		}
+		cleaned = append(cleaned, s)
+	}
+	sort.Slice(cleaned, func(i, j int) bool { return cleaned[i].CueStart < cleaned[j].CueStart })
+	if len(cleaned) == 0 {
+		return proportionalSpans(cueCount, paraCount)
+	}
+
+	var out []AlignSpan
+	cursor := 0
+	for _, s := range cleaned {
+		if s.CueStart > cursor {
+			out = append(out, AlignSpan{CueStart: cursor, CueEnd: s.CueStart - 1, Para: s.Para})
+		}
+		start := s.CueStart
+		if start < cursor {
+			start = cursor
+		}
+		if start > s.CueEnd {
+			continue
+		}
+		out = append(out, AlignSpan{CueStart: start, CueEnd: s.CueEnd, Para: s.Para})
+		cursor = s.CueEnd + 1
+	}
+	if cursor < cueCount {
+		last := out[len(out)-1].Para
+		out = append(out, AlignSpan{CueStart: cursor, CueEnd: cueCount - 1, Para: last})
+	}
+	return out
 }

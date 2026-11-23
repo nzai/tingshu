@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nzai/tingshu/internal/audio"
 	"github.com/nzai/tingshu/internal/library"
 	"github.com/nzai/tingshu/internal/llm"
 	"github.com/nzai/tingshu/internal/pdf"
@@ -238,22 +239,43 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 			sync = "partial"
 		}
 	}
+	spans = normalizeSpans(spans, len(sentences), len(paras))
+	if ok, _, _ := SyncQuality(spans, len(paras), len(sentences)); !ok && sync == "ok" {
+		sync = "partial"
+	}
 	_ = WriteAlign(filepath.Join(chDir, "align.json"), spans)
 
 	// 4) 合成
 	report("synthesizing", ch.Num, 0, 0)
-	out, err := Synthesize(ctx, deps.TTS, SynthInput{
-		Text: body, Voice: meta.TTS.Voice, Rate: meta.TTS.Rate, WorkDir: chDir,
-		OutMP3:   filepath.Join(chDir, "audio.mp3"),
-		Workers:  deps.Workers,
-		ChunkLimit: 450,
-		FFmpeg:   deps.FFmpeg, FFprobe: deps.FFprobe,
-	})
-	if err != nil {
-		return err
+	ttsKey := hashString(body + "|" + meta.TTS.Voice + "|" + meta.TTS.Rate)
+	audioPath := filepath.Join(chDir, "audio.mp3")
+	cuesPath := filepath.Join(chDir, "cues.json")
+	var out SynthOutput
+	if done.has("tts", ttsKey) && fileExists(audioPath) && fileExists(cuesPath) {
+		// 稿子和声音都没变：只重算对齐时不必再花四分钟合成
+		out.Cues = readCues(cuesPath)
+		out.TotalSeconds, _ = audio.Duration(ctx, deps.FFprobe, audioPath)
+		out.CueSource = ch.CueSource
+		if out.CueSource == "" {
+			out.CueSource = "boundary"
+		}
+	} else {
+		out, err = Synthesize(ctx, deps.TTS, SynthInput{
+			Text: body, Voice: meta.TTS.Voice, Rate: meta.TTS.Rate, WorkDir: chDir,
+			OutMP3:     audioPath,
+			Workers:    deps.Workers,
+			ChunkLimit: 450,
+			FFmpeg:     deps.FFmpeg, FFprobe: deps.FFprobe,
+		})
+		if err != nil {
+			return err
+		}
+		report("synthesizing", ch.Num, len(out.Cues), len(out.Cues))
+		_ = WriteCues(cuesPath, out.Cues)
+		if err := done.mark(chDir, "tts", ttsKey); err != nil {
+			return err
+		}
 	}
-	report("synthesizing", ch.Num, len(out.Cues), len(out.Cues))
-	_ = WriteCues(filepath.Join(chDir, "cues.json"), out.Cues)
 
 	// 5) 打包
 	ch.Title = firstNonEmpty(title, ch.Title)
@@ -309,6 +331,21 @@ func proportionalSpans(cues, paras int) []AlignSpan {
 		out = append(out, AlignSpan{CueStart: i, CueEnd: i, Para: para})
 	}
 	return out
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+func readCues(p string) []Cue {
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return nil
+	}
+	var cues []Cue
+	_ = unmarshalJSON(raw, &cues)
+	return cues
 }
 
 func hashString(s string) string {
