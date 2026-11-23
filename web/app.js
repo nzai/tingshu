@@ -249,7 +249,7 @@ function renderThemePreview() {
   const box = $("#theme-preview");
   box.innerHTML = `
     <div class="pv" data-theme="${state.picked}" style="display:grid;grid-template-columns:190px 1fr;height:330px">
-      <div class="side" style="background:var(--bg2);border-right:1px solid var(--line);padding:12px 10px">
+      <div class="side" style="background:var(--bg2);border-right:1px solid var(--line);padding:12px 10px;color:var(--body)">
         <div class="brand" style="display:flex;gap:7px;align-items:center;padding:2px 6px 12px;color:var(--fg);font-family:var(--font-head);letter-spacing:.18em;font-size:12px">
           <img src="/icon.svg" style="width:16px;height:16px;border-radius:5px" alt="">听书</div>
         <div style="color:var(--dim);font-size:11px;padding:8px 6px 4px">Mark Minervini</div>
@@ -257,7 +257,7 @@ function renderThemePreview() {
         <div style="padding:6px 8px;border-radius:6px;background:var(--hl);color:var(--fg);font-size:12px">2. 先搞清楚这几件事</div>
         <div style="padding:6px 8px;border-radius:6px;color:var(--body);font-size:12px">3. 精确买点</div>
       </div>
-      <div class="main" style="display:flex;flex-direction:column;min-width:0">
+      <div class="main" style="display:flex;flex-direction:column;min-width:0;background:var(--bg)">
         <div style="padding:11px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center">
           <h2 style="margin:0;font-size:13px;font-family:var(--font-head);position:relative;padding-bottom:3px">
             2. 先搞清楚这几件事
@@ -270,7 +270,7 @@ function renderThemePreview() {
           <p style="margin:0 0 9px;background:var(--hl);color:var(--fg);border-radius:4px;box-shadow:0 0 0 6px var(--hl);font-size:12.5px;line-height:1.85">这个问题听起来很虚，其实特别实在——你得先知道这家公司做什么生意。</p>
           <p style="margin:0;color:var(--body);font-size:12.5px;line-height:1.85">分类不是为了给你贴标签玩，是为了给你一个坐标。</p>
         </div>
-        <div style="border-top:1px solid var(--line);background:var(--sub);padding:8px 14px">
+        <div style="border-top:1px solid var(--line);background:var(--sub);color:var(--fg);padding:8px 14px">
           <div style="font-size:11.5px;color:var(--fg);opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-bottom:6px">这个问题听起来很虚，其实特别实在——你得先知道这家公司做什么生意。</div>
           <div style="display:flex;align-items:center;gap:8px">
             <button style="background:var(--btn);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:11px">−15s</button>
