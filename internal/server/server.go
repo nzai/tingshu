@@ -125,16 +125,9 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 	})
 }
 
-// handleThemePage 是独立的换肤页：左侧主题列表，右侧实时预览。
+// handleThemePage 把旧链接（换肤曾经是独立整页）带回主界面。
 func (s *Server) handleThemePage(w http.ResponseWriter, r *http.Request) {
-	raw, err := fs.ReadFile(s.web, "theme.html")
-	if err != nil {
-		http.Error(w, "换肤页没打包进来", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store, must-revalidate")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(raw)
+	http.Redirect(w, r, "/", http.StatusFound)
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {

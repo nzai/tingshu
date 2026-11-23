@@ -1,9 +1,18 @@
 const $ = (s) => document.querySelector(s);
+const THEMES = [
+  { id: "shu",    name: "紙紅", desc: "暖纸 · 朱红 · 明朝体", sw: ["#f9f7f3", "#a8000f", "#2f3437"] },
+  { id: "moss",   name: "青苔", desc: "鼠尾草绿 · 安静",     sw: ["#f4f6f3", "#5b7561", "#313632"] },
+  { id: "indigo", name: "靛金", desc: "白底 · 靛蓝 · 一点金", sw: ["#fbfbfa", "#484774", "#c99a2e"] },
+  { id: "bottle", name: "墨瓶", desc: "近黑 · 极简细线",     sw: ["#12171a", "#e2ded5", "#2c3438"] },
+];
+const savedTheme = () => { try { return localStorage.getItem("theme") || "shu"; } catch (e) { return "shu"; } };
+
 const state = {
   book: null, num: 0, view: "narration",
   cues: [], paras: [], align: [], ranges: [],
   figsByPara: new Map(), figsByCueEnd: new Map(),
   audio: new Audio(), active: -1, follow: true, resumeAt: 0,
+  picked: null,
 };
 const audio = state.audio;
 audio.preload = "auto";
@@ -129,7 +138,7 @@ async function startBuild(book, num, btn) {
 async function openChapter(book, num, btn) {
   document.querySelectorAll("#tree .ch.active").forEach((n) => n.classList.remove("active"));
   if (btn) btn.classList.add("active");
-  Object.assign(state, { book, num, active: -1, follow: true });
+  Object.assign(state, { book, num, active: -1, follow: true, view: "narration" });
 
   const q = `book=${encodeURIComponent(book)}&n=${num}`;
 
@@ -152,6 +161,7 @@ async function openChapter(book, num, btn) {
   state.ranges = buildRanges(state.align, state.cues);
 
   const meta = data.meta || {};
+  state.meta = meta;
   $("#chapter-title").textContent = `${meta.num}. ${meta.title}`;
   $("#chapter-meta").textContent = [
     meta.pages ? `原书 ${meta.pages[0]}–${meta.pages[1]} 页` : "",
@@ -170,6 +180,117 @@ async function openChapter(book, num, btn) {
       $("#subtitle").textContent = "这一章还没有音频，点章节会先生成";
     });
   }
+}
+
+function renderThemePanel() {
+  const reader = $("#reader");
+  const cur = savedTheme();
+  reader.innerHTML = `
+    <div class="theme-pick">
+      <p class="lead">左边书库不用退出，这里换完直接生效。点一套先在下面预览，满意再按「应用」。</p>
+      <div class="theme-grid" id="theme-grid"></div>
+      <div class="theme-preview" id="theme-preview"></div>
+      <div class="theme-actions">
+        <button class="ok" id="theme-apply">应用</button>
+        <button class="cancel" id="theme-cancel">取消</button>
+        <span class="who">当前使用中：${THEMES.find((t) => t.id === cur).name}</span>
+      </div>
+    </div>`;
+
+  const grid = $("#theme-grid");
+  for (const t of THEMES) {
+    const b = document.createElement("button");
+    b.className = "theme-card";
+    b.dataset.picked = String(t.id === state.picked);
+    b.innerHTML = `
+      ${t.id === cur ? '<span class="tag">使用中</span>' : ""}
+      <div class="nm">${t.name}</div>
+      <div class="ds">${t.desc}</div>
+      <div class="sw">${t.sw.map((c) => `<i style="background:${c}"></i>`).join("")}</div>`;
+    b.onclick = () => { state.picked = t.id; renderThemePanel(); };
+    grid.appendChild(b);
+  }
+  renderThemePreview();
+  $("#theme-apply").onclick = () => {
+    document.documentElement.dataset.theme = state.picked;
+    try { localStorage.setItem("theme", state.picked); } catch (e) {}
+    state.view = "narration";
+    restoreBar();
+    renderEmptyOrHint();
+  };
+  $("#theme-cancel").onclick = () => {
+    state.view = "narration";
+    restoreBar();
+    renderEmptyOrHint();
+  };
+}
+
+// 从换肤面板回到章节时，把标题栏和播放条恢复
+function restoreBar() {
+  const m = state.meta;
+  if (m) {
+    $("#chapter-title").textContent = `${m.num}. ${m.title}`;
+    $("#chapter-meta").textContent = [
+      m.pages ? `原书 ${m.pages[0]}–${m.pages[1]} 页` : "",
+      m.duration_seconds ? fmt(m.duration_seconds) : "",
+    ].filter(Boolean).join(" · ");
+    $("#view").hidden = false;
+    $("#player").hidden = false;
+    $("#view").textContent = state.view === "source" ? "看讲解" : "看原文";
+  } else {
+    $("#chapter-title").textContent = "选一章开始";
+    $("#chapter-meta").textContent = "";
+    $("#view").hidden = true;
+    $("#player").hidden = true;
+  }
+}
+
+function renderThemePreview() {
+  const box = $("#theme-preview");
+  box.innerHTML = `
+    <div class="pv" data-theme="${state.picked}" style="display:grid;grid-template-columns:190px 1fr;height:330px">
+      <div class="side" style="background:var(--bg2);border-right:1px solid var(--line);padding:12px 10px">
+        <div class="brand" style="display:flex;gap:7px;align-items:center;padding:2px 6px 12px;color:var(--fg);font-family:var(--font-head);letter-spacing:.18em;font-size:12px">
+          <img src="/icon.svg" style="width:16px;height:16px;border-radius:5px" alt="">听书</div>
+        <div style="color:var(--dim);font-size:11px;padding:8px 6px 4px">Mark Minervini</div>
+        <div style="padding:6px 8px;border-radius:6px;color:var(--body);font-size:12px">1. 冠军不是天生的</div>
+        <div style="padding:6px 8px;border-radius:6px;background:var(--hl);color:var(--fg);font-size:12px">2. 先搞清楚这几件事</div>
+        <div style="padding:6px 8px;border-radius:6px;color:var(--body);font-size:12px">3. 精确买点</div>
+      </div>
+      <div class="main" style="display:flex;flex-direction:column;min-width:0">
+        <div style="padding:11px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center">
+          <h2 style="margin:0;font-size:13px;font-family:var(--font-head);position:relative;padding-bottom:3px">
+            2. 先搞清楚这几件事
+            <span style="position:absolute;left:0;bottom:0;width:20px;height:2px;background:var(--accent);border-radius:2px"></span>
+          </h2>
+          <span style="margin-left:auto;font-size:11px;color:var(--dim)">29:29</span>
+        </div>
+        <div style="padding:13px 16px;flex:1;overflow:hidden">
+          <p style="margin:0 0 9px;color:var(--body);font-size:12.5px;line-height:1.85">选股票这件事，先问自己一句：我手上这个东西，到底是哪一种股票。</p>
+          <p style="margin:0 0 9px;background:var(--hl);color:var(--fg);border-radius:4px;box-shadow:0 0 0 6px var(--hl);font-size:12.5px;line-height:1.85">这个问题听起来很虚，其实特别实在——你得先知道这家公司做什么生意。</p>
+          <p style="margin:0;color:var(--body);font-size:12.5px;line-height:1.85">分类不是为了给你贴标签玩，是为了给你一个坐标。</p>
+        </div>
+        <div style="border-top:1px solid var(--line);background:var(--sub);padding:8px 14px">
+          <div style="font-size:11.5px;color:var(--fg);opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-bottom:6px">这个问题听起来很虚，其实特别实在——你得先知道这家公司做什么生意。</div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <button style="background:var(--btn);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:11px">−15s</button>
+            <button style="background:var(--btn);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:11px">▶</button>
+            <div style="flex:1;height:3px;border-radius:3px;background:var(--line);position:relative">
+              <i style="position:absolute;left:0;top:0;bottom:0;width:38%;background:var(--accent);border-radius:3px;display:block"></i>
+            </div>
+            <span style="font-size:11px;color:var(--dim)">06:12 / 29:29</span>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderEmptyOrHint() {
+  if (state.book && state.num) { render(); return; }
+  fetch("/api/library", { cache: "no-store" })
+    .then((r) => r.json())
+    .then((lib) => { state.num = 0; renderEmpty(lib); })
+    .catch(() => { $("#reader").innerHTML = `<p class="hint">选一章开始</p>`; });
 }
 
 function render() {
@@ -276,8 +397,16 @@ $("#fwd15").onclick = () => { audio.currentTime = Math.min(audio.duration || 0, 
 $("#seek").oninput = (e) => { if (audio.duration) audio.currentTime = (e.target.value / 1000) * audio.duration; };
 $("#refresh").onclick = loadLibrary;
 
-// 换肤走独立页面：那里能实时预览每套主题下的目录、正文和播放器
-$("#theme-btn").onclick = () => { window.location.href = "/theme"; };
+// 换肤在应用内完成：右侧内容区切成"选主题"，左侧书库不动
+$("#theme-btn").onclick = () => {
+  state.view = "theme";
+  state.picked = savedTheme();
+  $("#player").hidden = true;
+  $("#view").hidden = true;
+  $("#chapter-title").textContent = "换肤";
+  $("#chapter-meta").textContent = "选一套，点「应用」生效";
+  renderThemePanel();
+};
 
 $("#import-btn").onclick = () => { $("#import").hidden = false; };
 $("#imp-cancel").onclick = () => { $("#import").hidden = true; };
