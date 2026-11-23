@@ -125,3 +125,23 @@ func TestDescribeSendsImage(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestDescribeTimesOut(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(2 * time.Second)
+		w.Write([]byte(chatReply("太晚了", "stop")))
+	}))
+	defer srv.Close()
+	c := New(config.LLM{BaseURL: srv.URL, Model: "m", Timeout: 10 * time.Second})
+	old := visionTimeout
+	visionTimeout = 150 * time.Millisecond
+	defer func() { visionTimeout = old }()
+
+	start := time.Now()
+	if _, err := c.Describe(context.Background(), "s", "u", []byte("x")); err == nil {
+		t.Fatal("看图超时必须报错，不能挂在一次调用上十几分钟")
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("超时没生效: %v", time.Since(start))
+	}
+}

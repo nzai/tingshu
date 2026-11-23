@@ -31,7 +31,7 @@ func TestDescribeFiguresCachesByContentHash(t *testing.T) {
 
 	figs := []Figure{{File: imgA, Name: "a.png", Page: 10}, {File: imgB, Name: "b.png", Page: 11}}
 	cache := NewCaptionCache()
-	out, err := DescribeFigures(context.Background(), fake, figs, cache, dir)
+	out, err := DescribeFigures(context.Background(), fake, figs, cache, dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestDescribeFiguresCachesByContentHash(t *testing.T) {
 
 	// 再跑一次：命中缓存，不再调模型
 	before := fake.calls["IMAGE-B"]
-	if _, err := DescribeFigures(context.Background(), fake, figs, cache, dir); err != nil {
+	if _, err := DescribeFigures(context.Background(), fake, figs, cache, dir, nil); err != nil {
 		t.Fatal(err)
 	}
 	if fake.calls["IMAGE-B"] != before {

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 	"github.com/nzai/tingshu/internal/config"
 )
 
@@ -23,6 +24,10 @@ const (
 	maxAttempts   = 3
 	maxTokensCeil = 64000
 )
+
+// visionTimeout 是单张图的上限。看图本来就该几秒钟出结果，
+// 实测卡住时会一直占着连接，把一章的图注拖成十几分钟。
+var visionTimeout = 90 * time.Second
 
 // Client 是一次配置好的连接。
 type Client struct {
@@ -73,6 +78,9 @@ func (c *Client) Describe(ctx context.Context, system, user string, imagePNG []b
 	if model == "" {
 		model = c.cfg.Model
 	}
+	ctx, cancel := context.WithTimeout(ctx, visionTimeout)
+	defer cancel()
+
 	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(imagePNG)
 	return c.complete(ctx, model, []message{
 		{Role: "system", Content: system},

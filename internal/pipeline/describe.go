@@ -80,10 +80,14 @@ func (c *CaptionCache) Load(dir string) error {
 }
 
 // DescribeFigures 逐张图写图注。认不出的图留空，不中断。
-func DescribeFigures(ctx context.Context, c Captioner, figs []Figure, cache *CaptionCache, dir string) ([]Figure, error) {
+func DescribeFigures(ctx context.Context, c Captioner, figs []Figure, cache *CaptionCache, dir string,
+	onProgress func(done, total int)) ([]Figure, error) {
 	out := make([]Figure, len(figs))
 	copy(out, figs)
 	for i := range out {
+		if onProgress != nil {
+			onProgress(i, len(out))
+		}
 		f := &out[i]
 		path := f.File
 		if !filepath.IsAbs(path) {

@@ -211,10 +211,9 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 	cache := NewCaptionCache()
 	_ = cache.Load(bookDir)
 	report("describing", ch.Num, 0, len(figs))
-	for i := range figs {
-		report("describing", ch.Num, i+1, len(figs))
-	}
-	figs, err = DescribeFigures(ctx, deps.LLM, figs, cache, chDir)
+	figs, err = DescribeFigures(ctx, deps.LLM, figs, cache, chDir, func(done, total int) {
+		report("describing", ch.Num, done, total)
+	})
 	if err != nil {
 		return err
 	}
