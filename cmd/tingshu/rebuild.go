@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/nzai/tingshu/internal/llm"
 	"github.com/nzai/tingshu/internal/pdf"
 	"github.com/nzai/tingshu/internal/pipeline"
+	"github.com/nzai/tingshu/internal/library"
 	"github.com/nzai/tingshu/internal/tts"
 )
 
@@ -39,9 +39,9 @@ func runRebuild(cfgPath, bookID string, chapter int, from string) error {
 	if bookID == "" {
 		return fmt.Errorf("必须给 --book <作者>/<书名>")
 	}
-	bookDir := filepath.Join(cfg.DataDir, "library", filepath.FromSlash(bookID))
-	if _, err := os.Stat(filepath.Join(bookDir, "book.json")); err != nil {
-		return fmt.Errorf("找不到这本书：%s", bookDir)
+	bookDir, ok := library.ResolveBook(cfg.DataDir, bookID)
+	if !ok {
+		return fmt.Errorf("找不到这本书：%s", bookID)
 	}
 
 	engines, err := tts.Build(cfg.TTS)

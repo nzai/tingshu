@@ -2,15 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
 
 	"github.com/nzai/tingshu/internal/config"
 	"github.com/nzai/tingshu/internal/library"
-	"github.com/nzai/tingshu/internal/naming"
 	"github.com/nzai/tingshu/internal/pdf"
 	"github.com/nzai/tingshu/internal/pipeline"
 	"github.com/nzai/tingshu/internal/tts"
@@ -61,27 +60,22 @@ func runAdd(cfgPath, pdfPath string, f *addFlags) error {
 			missing(author, title))}
 	}
 
-	author, title = naming.Clean(author), naming.Clean(title)
-	bookDir := filepath.Join(cfg.DataDir, "library", author, title)
-	if _, err := os.Stat(bookDir); err == nil {
-		return &exitError{code: 3, err: fmt.Errorf("已存在同名书：%s（要覆盖先删目录，或改 --title）", bookDir)}
-	}
-	if err := os.MkdirAll(bookDir, 0o755); err != nil {
-		return err
-	}
-	if err := copyFile(pdfPath, filepath.Join(bookDir, "source.pdf")); err != nil {
-		return err
-	}
-
 	engineID := f.engine
 	if engineID == "" {
 		engineID = cfg.TTS.DefaultEngine
 	}
-	bookMeta := library.BookJSON{
-		Author: author, Title: title,
-		TTS: library.BookTTS{Engine: engineID, Voice: f.voice, Rate: f.rate},
+	book, err := library.Import(cfg.DataDir, library.ImportRequest{
+		PDFPath: pdfPath, Author: author, Title: title,
+		TTS: library.BookTTS{
+			Engine: engineID,
+			Voice:  firstNonEmpty(f.voice, cfg.TTS.DefaultVoice),
+			Rate:   firstNonEmpty(f.rate, cfg.TTS.DefaultRate),
+		},
+	})
+	if errors.Is(err, library.ErrBookExists) {
+		return &exitError{code: 3, err: fmt.Errorf("已存在同名书：%s（要覆盖先删目录，或改 --title）", author+"/"+title)}
 	}
-	if err := writeJSONFile(filepath.Join(bookDir, "book.json"), bookMeta); err != nil {
+	if err != nil {
 		return err
 	}
 
@@ -108,11 +102,11 @@ func runAdd(cfgPath, pdfPath string, f *addFlags) error {
 		},
 	}
 	fmt.Fprintf(os.Stderr, "导入：%s / %s\n", author, title)
-	n, err := pipeline.EnsureChapters(context.Background(), deps, bookDir, f.pages)
+	n, err := pipeline.EnsureChapters(context.Background(), deps, book.Dir, f.pages)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "认出 %d 章，已登记；点开哪章才生成哪章（懒生成）：%s\n", n, bookDir)
+	fmt.Fprintf(os.Stderr, "认出 %d 章，已登记；点开哪章才生成哪章（懒生成）：%s\n", n, book.Dir)
 	return nil
 }
 

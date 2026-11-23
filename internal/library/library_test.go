@@ -1,6 +1,7 @@
 package library
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -113,4 +114,31 @@ func zeroPad(n int) string {
 		return "0" + string(rune('0'+n))
 	}
 	return string(rune('0'+n/10)) + string(rune('0'+n%10))
+}
+
+func TestImportAndResolve(t *testing.T) {
+	dataDir := t.TempDir()
+	pdf := filepath.Join(t.TempDir(), "b.pdf")
+	os.WriteFile(pdf, []byte("%PDF-fake"), 0o644)
+
+	book, err := Import(dataDir, ImportRequest{PDFPath: pdf, Author: "Mark", Title: "Wizard",
+		TTS: BookTTS{Engine: "edge", Voice: "v1", Rate: "+8%"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if book.ID != "Mark/Wizard" {
+		t.Fatalf("id = %q", book.ID)
+	}
+	if _, err := os.Stat(filepath.Join(book.Dir, "source.pdf")); err != nil {
+		t.Fatal("PDF 没拷进来")
+	}
+	if _, err := Import(dataDir, ImportRequest{PDFPath: pdf, Author: "Mark", Title: "Wizard"}); !errors.Is(err, ErrBookExists) {
+		t.Fatalf("重复导入应返回 ErrBookExists，得到 %v", err)
+	}
+	if _, ok := ResolveBook(dataDir, "Mark/Wizard"); !ok {
+		t.Fatal("解析不到刚导入的书")
+	}
+	if _, ok := ResolveBook(dataDir, "../../etc"); ok {
+		t.Fatal("越界路径必须被挡住")
+	}
 }

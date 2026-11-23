@@ -3,15 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 
 	"github.com/nzai/tingshu/internal/library"
-	"github.com/nzai/tingshu/internal/naming"
 	"github.com/nzai/tingshu/internal/pipeline"
 )
 
@@ -54,44 +53,33 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			"这本书的 PDF 元数据里没有作者或书名，请在表单里填一下")
 		return
 	}
-	author, title = naming.Clean(author), naming.Clean(title)
-	bookDir := filepath.Join(s.libraryRoot(), author, title)
-	if _, statErr := os.Stat(bookDir); statErr == nil {
-		writeErr(w, http.StatusConflict, "已经有一本同名的书："+author+"/"+title)
-		return
-	}
-	if err := os.MkdirAll(bookDir, 0o755); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := os.Rename(tmp.Name(), filepath.Join(bookDir, "source.pdf")); err != nil {
-		// 跨设备时 rename 会失败，退回复制
-		if err := copyFile(tmp.Name(), filepath.Join(bookDir, "source.pdf")); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-
-	book := library.BookJSON{Author: author, Title: title,
+	book, err := library.Import(s.cfg.DataDir, library.ImportRequest{
+		PDFPath: tmp.Name(), Author: author, Title: title,
 		TTS: library.BookTTS{
 			Engine: s.cfg.TTS.DefaultEngine,
 			Voice:  s.cfg.TTS.DefaultVoice,
 			Rate:   s.cfg.TTS.DefaultRate,
-		}}
-	if err := writeJSONFile(filepath.Join(bookDir, "book.json"), book); err != nil {
+		},
+	})
+	if errors.Is(err, library.ErrBookExists) {
+		writeErr(w, http.StatusConflict, "已经有一本同名的书："+author+"/"+title)
+		return
+	}
+	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	n, err := pipeline.EnsureChapters(r.Context(), s.deps, bookDir, "")
+
+	n, err := pipeline.EnsureChapters(r.Context(), s.deps, book.Dir, "")
 	if err != nil {
 		// 认不出章节就整本回滚，别留一个半成品目录挡着下次导入
-		_ = os.RemoveAll(bookDir)
+		_ = os.RemoveAll(book.Dir)
 		writeErr(w, http.StatusUnprocessableEntity,
 			"认不出章节："+err.Error()+"（可以在命令行用 --pages 指定页码后重试）")
 		return
 	}
 	writeJSONReply(w, map[string]any{
-		"book": author + "/" + title, "author": author, "title": title,
+		"book": book.ID, "author": author, "title": title,
 		"chapters": n, "bytes": size, "filename": header.Filename,
 	})
 }

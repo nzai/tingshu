@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/nzai/tingshu/internal/library"
 )
@@ -38,17 +37,9 @@ type chapterBrief struct {
 
 func (s *Server) libraryRoot() string { return filepath.Join(s.cfg.DataDir, "library") }
 
-// resolveBook 把 URL 里的 book 参数变成书目录，拒绝任何越界路径。
+// resolveBook 把 URL 里的 book 参数变成书目录（复用 library 的校验）。
 func (s *Server) resolveBook(id string) (string, bool) {
-	root := s.libraryRoot()
-	full := filepath.Clean(filepath.Join(root, filepath.FromSlash(id)))
-	if !strings.HasPrefix(full, root+string(os.PathSeparator)) {
-		return "", false
-	}
-	if _, err := os.Stat(filepath.Join(full, "book.json")); err != nil {
-		return "", false
-	}
-	return full, true
+	return library.ResolveBook(s.cfg.DataDir, id)
 }
 
 func (s *Server) handleLibrary(w http.ResponseWriter, _ *http.Request) {

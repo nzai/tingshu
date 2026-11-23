@@ -29,7 +29,14 @@ func runVerify(cfgPath, bookID string) error {
 	if bookID == "" {
 		return fmt.Errorf("必须给 --book <作者>/<书名>")
 	}
-	dir := filepath.Join(readDataDir(cfgPath), "library", filepath.FromSlash(bookID))
+	dataDir, err := loadConfig(cfgPath)
+	if err != nil {
+		return err
+	}
+	dir, found := library.ResolveBook(dataDir, bookID)
+	if !found {
+		return fmt.Errorf("找不到这本书：%s", bookID)
+	}
 	chRoot := filepath.Join(dir, "chapters")
 	entries, err := os.ReadDir(chRoot)
 	if err != nil {

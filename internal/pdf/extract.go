@@ -217,26 +217,26 @@ func (e *Extractor) Pages(ctx context.Context, path string, start, end int) ([]s
 
 // Text 抽 [start, end] 闭区间页的正文。
 //
-// 先粗抽一遍，把在多数页首行重复出现的短行认作运行页眉，再正式清洗；
-// 否则"像冠军一样思考和交易"这种页眉会插进每一页开头。
+// 走 Paragraphs（一次 pdftotext 逐页），不再单独再跑一遍——之前同一个
+// 章节范围会被抽取两次，40 页的章白跑 40 次子进程。
 func (e *Extractor) Text(ctx context.Context, path string, start, end int) (string, error) {
-	raws := make([]string, 0, end-start+1)
-	for p := start; p <= end; p++ {
-		raw, err := run(ctx, e.cfg.Pdftotext, "-f", strconv.Itoa(p), "-l", strconv.Itoa(p), "-layout", path, "-")
-		if err != nil {
-			return "", fmt.Errorf("抽第 %d 页: %w", p, err)
-		}
-		raws = append(raws, raw)
+	paras, err := e.Paragraphs(ctx, path, start, end)
+	if err != nil {
+		return "", err
 	}
-	headers := frequentHeaders(raws)
-	var pages []string
-	for _, raw := range raws {
-		pages = append(pages, CleanPageWithHeaders(raw, headers))
-	}
-	return strings.Join(pages, "\n\n"), nil
+	return JoinParagraphs(paras), nil
 }
 
-// frequentHeaders 找出在超过 30% 页面的首行里出现的短行。
+// JoinParagraphs 把带页码的段落拼回整段正文。
+func JoinParagraphs(paras []SourcePara) string {
+	parts := make([]string, 0, len(paras))
+	for _, p := range paras {
+		parts = append(parts, p.Text)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// frequentHeaders 找出在超过 30% 页面首行里重复出现的短行（运行页眉）。
 func frequentHeaders(raws []string) []string {
 	if len(raws) < 3 {
 		return nil

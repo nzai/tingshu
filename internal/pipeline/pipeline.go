@@ -221,10 +221,7 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 	if err != nil {
 		return err
 	}
-	text, err := deps.PDF.Text(ctx, pdfPath, start, end)
-	if err != nil {
-		return err
-	}
+	text := pdf.JoinParagraphs(sourceParas)
 
 	// 章节级短路：同样的原文 + 同样的声音已经成功跑过，就不重做。
 	chapterKey := hashString(text + "|" + meta.TTS.Voice + "|" + meta.TTS.Rate)
