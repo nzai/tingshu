@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -19,15 +20,20 @@ type Server struct {
 	cfg  *config.Config
 	auth *Authenticator
 	web  fs.FS
-	ext  *pdf.Extractor
-	deps pipeline.Deps
-	jobs *Jobs
+	ext     *pdf.Extractor
+	deps    pipeline.Deps
+	jobs    *Jobs
+	logFile *os.File
 }
 
 // New 建服务。
 func New(cfg *config.Config, auth *Authenticator, web fs.FS, deps pipeline.Deps) *Server {
 	s := &Server{cfg: cfg, auth: auth, web: web, ext: pdf.NewRunner(cfg.Poppler), deps: deps}
 	s.jobs = NewJobs(deps, filepath.Join(cfg.DataDir, "jobs"), s.runBuild)
+	if f, err := os.OpenFile(filepath.Join(cfg.DataDir, "access.log"),
+		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+		s.logFile = f
+	}
 	return s
 }
 
@@ -63,7 +69,30 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/build", s.handleBuild)
 	mux.HandleFunc("/api/job", s.handleJob)
 
-	return s.withAuth(mux)
+	return s.withAccessLog(s.withAuth(mux))
+}
+
+// withAccessLog 把每条请求写进 data/access.log，手机上出问题时能看出是哪一步断了。
+func (s *Server) withAccessLog(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := &statusRecorder{ResponseWriter: w, status: 200}
+		next.ServeHTTP(rec, r)
+		if s.logFile != nil {
+			fmt.Fprintf(s.logFile, "%s\t%d\t%s\t%s\t%s\n",
+				time.Now().Format("2006-01-02 15:04:05"), rec.status,
+				r.Method, r.URL.Path, r.UserAgent())
+		}
+	})
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
 }
 
 // withAuth 处理 token 换 cookie，并校验其余请求。
@@ -105,6 +134,8 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "前端没打包进来", http.StatusInternalServerError)
 		return
 	}
+	// 不做缓存：手机 Safari 会缓存旧 JS，导致"电脑正常、手机白屏"这种幽灵问题
+	w.Header().Set("Cache-Control", "no-store, must-revalidate")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write(raw)
 }
@@ -116,6 +147,7 @@ func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store, must-revalidate")
 	switch {
 	case strings.HasSuffix(name, ".js"):
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")

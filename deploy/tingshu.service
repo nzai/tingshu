@@ -1,17 +1,25 @@
-# 用法（用户级单元，不需要 root）：
-#   systemctl --user enable --now tingshu
-#   loginctl enable-linger peter     # 没登录也能启动
-# 日志：journalctl --user -u tingshu -f
+# 系统级单元（需要 root 安装）：
+#   sudo cp deploy/tingshu.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now tingshu
+# 日志：journalctl -u tingshu -f
+#
+# 为什么不用 --user 单元：这台机器的 peter 没有常驻 user session bus，
+# systemctl --user 连不上；系统级单元更省事，也能保证开机就起。
 [Unit]
 Description=tingshu 听书服务
-After=network.target
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
+User=peter
+Group=peter
 WorkingDirectory=/home/peter/projects/tingshu
 ExecStart=/home/peter/projects/tingshu/bin/tingshu serve --config config.yaml
 Restart=on-failure
 RestartSec=5
+# 生成任务会用较多内存和文件句柄
+LimitNOFILE=65536
 
 [Install]
-WantedBy=default.target
+WantedBy=multi-user.target
