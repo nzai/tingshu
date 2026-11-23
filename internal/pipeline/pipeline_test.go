@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nzai/tingshu/internal/pdf"
+	"github.com/nzai/tingshu/internal/store"
 	"github.com/nzai/tingshu/internal/tts"
 )
 
@@ -90,14 +91,14 @@ func stringIndex(h, n string) int {
 func newBook(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	writeJSON(filepath.Join(dir, "book.json"), map[string]any{
+	store.Save(filepath.Join(dir, "book.json"), map[string]any{
 		"author": "Mark", "title": "Wizard",
 		"tts": map[string]string{"engine": "fake", "voice": "v1", "rate": "+8%"},
 	})
 	for _, n := range []int{1, 2} {
 		chDir := filepath.Join(dir, "chapters", map[int]string{1: "01", 2: "02"}[n])
 		os.MkdirAll(chDir, 0o755)
-		writeJSON(filepath.Join(chDir, "meta.json"), map[string]any{
+		store.Save(filepath.Join(chDir, "meta.json"), map[string]any{
 			"num": n, "title": "章节", "pages": []int{n*2 - 1, n * 2},
 		})
 	}

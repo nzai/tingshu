@@ -14,6 +14,7 @@ import (
 	"github.com/nzai/tingshu/internal/library"
 	"github.com/nzai/tingshu/internal/llm"
 	"github.com/nzai/tingshu/internal/pdf"
+	"github.com/nzai/tingshu/internal/store"
 	"github.com/nzai/tingshu/internal/tts"
 )
 
@@ -99,13 +100,9 @@ func Build(ctx context.Context, deps Deps, bookDir string, opts Options) error {
 }
 
 func readBookJSON(bookDir string) (*library.BookJSON, error) {
-	raw, err := os.ReadFile(filepath.Join(bookDir, "book.json"))
-	if err != nil {
-		return nil, fmt.Errorf("读 book.json: %w", err)
-	}
 	var meta library.BookJSON
-	if err := unmarshalJSON(raw, &meta); err != nil {
-		return nil, fmt.Errorf("解析 book.json: %w", err)
+	if err := store.LoadErr(filepath.Join(bookDir, "book.json"), &meta); err != nil {
+		return nil, fmt.Errorf("读 book.json: %w", err)
 	}
 	return &meta, nil
 }
@@ -151,7 +148,7 @@ func ensureChapters(ctx context.Context, deps Deps, bookDir string, opts Options
 		m := library.ChapterMeta{
 			Num: r.Num, Title: r.TitleEN, Pages: [2]int{r.StartPage, r.EndPage},
 		}
-		if err := writeJSON(filepath.Join(dir, "meta.json"), m); err != nil {
+		if err := store.Save(filepath.Join(dir, "meta.json"), m); err != nil {
 			return nil, err
 		}
 	}
@@ -188,12 +185,8 @@ func loadChapters(bookDir string) ([]library.ChapterMeta, error) {
 		if !e.IsDir() {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(bookDir, "chapters", e.Name(), "meta.json"))
-		if err != nil {
-			continue
-		}
 		var m library.ChapterMeta
-		if err := unmarshalJSON(raw, &m); err != nil {
+		if err := store.LoadErr(filepath.Join(bookDir, "chapters", e.Name(), "meta.json"), &m); err != nil {
 			continue
 		}
 		out = append(out, m)
@@ -257,7 +250,7 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 	}
 	_ = cache.Save(bookDir)
 	paras := splitParagraphs(text)
-	_ = writeJSON(filepath.Join(chDir, "source.json"), buildSource(sourceParas, figs))
+	_ = store.Save(filepath.Join(chDir, "source.json"), buildSource(sourceParas, figs))
 	if opts.From == "figures" {
 		// 只重抽图表：供"图没出来"这类问题单独修复，不动稿子和音频
 		report("done", ch.Num, 0, 0)
@@ -350,7 +343,7 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 	ch.DurationSeconds = out.TotalSeconds
 	ch.Sync = sync
 	ch.CueSource = out.CueSource
-	if err := writeJSON(filepath.Join(chDir, "meta.json"), ch); err != nil {
+	if err := store.Save(filepath.Join(chDir, "meta.json"), ch); err != nil {
 		return err
 	}
 	if err := done.mark(chDir, "chapter", chapterKey); err != nil {
@@ -421,17 +414,13 @@ func writeTotal(bookDir string, meta *library.BookJSON) error {
 		total += ch.DurationSeconds
 	}
 	meta.TotalSeconds = total
-	return writeJSON(filepath.Join(bookDir, "book.json"), meta)
+	return store.Save(filepath.Join(bookDir, "book.json"), meta)
 }
 
 // loadPronounce 读发音覆盖表（多音字补救）。没有文件就是空表。
 func loadPronounce(bookDir string) map[string]string {
-	raw, err := os.ReadFile(filepath.Join(bookDir, "pronounce.json"))
-	if err != nil {
-		return nil
-	}
 	var m map[string]string
-	if err := unmarshalJSON(raw, &m); err != nil {
+	if !store.Load(filepath.Join(bookDir, "pronounce.json"), &m) {
 		return nil
 	}
 	return m
@@ -440,12 +429,8 @@ func loadPronounce(bookDir string) map[string]string {
 func alignKeyFor(body, text string) string { return body + "|" + text }
 
 func readSpans(p string) []AlignSpan {
-	raw, err := os.ReadFile(p)
-	if err != nil {
-		return nil
-	}
 	var spans []AlignSpan
-	_ = unmarshalJSON(raw, &spans)
+	store.Load(p, &spans)
 	return spans
 }
 
@@ -455,12 +440,8 @@ func fileExists(p string) bool {
 }
 
 func readCues(p string) []Cue {
-	raw, err := os.ReadFile(p)
-	if err != nil {
-		return nil
-	}
 	var cues []Cue
-	_ = unmarshalJSON(raw, &cues)
+	store.Load(p, &cues)
 	return cues
 }
 

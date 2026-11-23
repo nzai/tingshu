@@ -1,10 +1,11 @@
 package pipeline
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/nzai/tingshu/internal/store"
 )
 
 // State 是这本书当前的构建进度，落盘到 bookDir/state.json。
@@ -22,15 +23,11 @@ const stateFile = "state.json"
 
 // LoadState 读进度，没有就返回零值。
 func LoadState(bookDir string) (*State, error) {
-	raw, err := os.ReadFile(filepath.Join(bookDir, stateFile))
-	if err != nil {
+	var s State
+	if err := store.LoadErr(filepath.Join(bookDir, stateFile), &s); err != nil {
 		if os.IsNotExist(err) {
 			return &State{}, nil
 		}
-		return nil, err
-	}
-	var s State
-	if err := json.Unmarshal(raw, &s); err != nil {
 		return &State{}, nil
 	}
 	return &s, nil
@@ -39,7 +36,7 @@ func LoadState(bookDir string) (*State, error) {
 // SaveState 原子写进度。
 func SaveState(bookDir string, s *State) error {
 	s.UpdatedAt = time.Now()
-	return writeJSON(filepath.Join(bookDir, stateFile), s)
+	return store.Save(filepath.Join(bookDir, stateFile), s)
 }
 
 // doneFile 记录某一章已完成的步骤。
@@ -49,8 +46,7 @@ type doneFile struct {
 
 func loadDone(chDir string) *doneFile {
 	d := &doneFile{Steps: map[string]string{}}
-	if raw, err := os.ReadFile(filepath.Join(chDir, "done.json")); err == nil {
-		_ = json.Unmarshal(raw, d)
+	if store.Load(filepath.Join(chDir, "done.json"), d) {
 		if d.Steps == nil {
 			d.Steps = map[string]string{}
 		}
@@ -69,5 +65,5 @@ func (d *doneFile) has(step, hash string) bool {
 
 func (d *doneFile) mark(chDir, step, hash string) error {
 	d.Steps[step] = hash
-	return writeJSON(filepath.Join(chDir, "done.json"), d)
+	return store.Save(filepath.Join(chDir, "done.json"), d)
 }

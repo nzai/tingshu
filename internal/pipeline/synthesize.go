@@ -1,9 +1,8 @@
 package pipeline
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
+	"context"
 	"os"
 	"path/filepath"
 	"sort"
@@ -11,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/nzai/tingshu/internal/audio"
+	"github.com/nzai/tingshu/internal/store"
 	"github.com/nzai/tingshu/internal/tts"
 )
 
@@ -292,25 +292,11 @@ func splitSentences(text string) []string {
 
 // WriteCues 落盘 cues.json。
 func WriteCues(path string, cues []Cue) error {
-	return writeJSON(path, cues)
+	return store.Save(path, cues)
 }
 
 // WriteAlign 落盘 align.json。
 func WriteAlign(path string, spans []AlignSpan) error {
-	return writeJSON(path, spans)
+	return store.Save(path, spans)
 }
 
-// writeJSON 原子写：tmp + rename。
-// 编码失败必须返回错误——早先的版本会吞掉它并写入 "null"，
-// 那样 cues.json 会被悄悄写成 null，播放器只是"没有字幕"，很难查。
-func writeJSON(path string, v any) error {
-	raw, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return fmt.Errorf("编码 %s: %w", path, err)
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
