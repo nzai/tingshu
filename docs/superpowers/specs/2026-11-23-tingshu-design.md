@@ -69,7 +69,7 @@ Edge 实现仍走 python（`tools/edge_bridge.py`，用 `edge_tts.Communicate.st
 
 | 方案 | 取舍 |
 | --- | --- |
-| 文件系统：每本书一个目录，JSON 元数据 | 可 `rsync`、可直接 `git`、出问题能手工看。**选这个** |
+| 文件系统：`<作者>/<书名>/` 直接对应侧栏三层，启动扫盘 | 可 `rsync`、可 `git`、出问题能手工看、没有迁移成本。**选这个** |
 | SQLite | 查询方便，但内容本来就是"一本书一堆文件"，DB 只会多一层不可见的中间态 |
 
 ### 4. 同步数据
@@ -147,8 +147,8 @@ tts:
 ### 目录与内容包
 
 ```
-data/library/<book-id>/
-  book.json                 作者、书名、章节列表、总时长、生成时间、tts:{engine,voice,rate}
+data/library/<作者>/<书名>/
+  book.json                 显示名、章节列表、总时长、生成时间、tts:{engine,voice,rate}
   source.pdf                上传的原始 PDF（重抽文、重抽图都要它）
   chapters/05/
     meta.json               章号、中文标题、原书页码范围、时长、sync 状态、cue_source
@@ -161,7 +161,19 @@ data/library/<book-id>/
     figcache.json           图片内容哈希 → 图注（跨书本复用，重跑不重付）
 ```
 
-`book-id` = 作者与书名的 ASCII slug（`minervini-trade-like-a-stock-market-wizard`）。
+`<作者>/<书名>` 就是侧栏的前两层，第三层是书里的 `chapters/NN/`。**目录结构 = 树，没有数据库。**
+
+- 目录名尽量用原名（中文、空格都可以），只替换文件系统不接受的字符（`/` `\` `:` `*` `?` `"` `<` `>` `|`）为全角或 `-`；长度截到 80 字节。
+- 显示名以 `book.json` 里的 `author` / `title` 为准——目录名可能被清洗过（比如末尾的句号被吃掉），菜栏显示的是元数据。
+- URL 里的 `book-id` = 相对 `library/` 的路径，按需 URL 转义；不额外造 slug。
+
+### 目录即数据库（启动时扫描）
+
+- 服务启动时递归扫 `data/library/` 两层，认 `<作者>/<书名>/book.json` 为一个条目；第三层 `chapters/*/meta.json` 读章。**目标：100 本书的目录扫描在 200ms 内**（只读 JSON，不读音频）。
+- 上传完成、重跑完成、`POST /api/library/rescan`、`fsnotify` 检测到目录变化时重扫；重扫是幂等的，直接替换内存里的树。
+- **一本坏书不拖垮整棵树**：`book.json` 缺字段或解析失败时，该书标 `broken` 并在侧栏用灰字显示"数据损坏"，其余照常。
+- 没有全局状态文件：书的存在与否 = 目录是否存在。删书 = 删目录。改作者名、书名 = 改目录名（`book.json` 同时改），下次扫描就生效。
+- 播放进度不进服务端：`localStorage` 按 `book-id + 章节` 存 `currentTime`，换设备不同步——这是有意为之，服务端不持有任何用户状态。
 
 ### 作者与书名从哪来
 
@@ -194,7 +206,8 @@ data/library/<book-id>/
 ### 服务（`internal/server`）
 
 - `GET /` → 静态 SPA（`embed`）。
-- `GET /api/library` → 三级树（作者 → 书 → 章，含时长）。
+- `GET /api/library` → 扫盘得到的树（作者 → 书 → 章，含时长、`sync` 状态、`broken` 标记）。
+- `POST /api/library/rescan` → 强制重扫，返回新树。
 - `GET /api/books/{id}/chapters/{n}` → meta + cues + source + align（一次拿全，避免滚动时再请求）。
 - `GET /api/books/{id}/chapters/{n}/audio` → `http.ServeFile`，Range 由标准库处理。
 - `GET /api/books/{id}/chapters/{n}/figs/{file}` → 图片。
