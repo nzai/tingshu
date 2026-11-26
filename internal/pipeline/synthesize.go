@@ -105,6 +105,26 @@ func cutAtSentence(s string, limit int) int {
 	return byteIdx
 }
 
+// RestorePronounce 把改写过的词还原，只用于展示层（字幕/正文）。
+func RestorePronounce(text string, m map[string]string) string {
+	if len(m) == 0 {
+		return text
+	}
+	inv := make(map[string]string, len(m))
+	for k, v := range m {
+		inv[v] = k
+	}
+	keys := make([]string, 0, len(inv))
+	for k := range inv {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
+	for _, k := range keys {
+		text = strings.ReplaceAll(text, k, inv[k])
+	}
+	return text
+}
+
 // ApplyPronounce 在送进 TTS 之前做词级替换。不改标点，句子数不变。
 func ApplyPronounce(text string, m map[string]string) string {
 	if len(m) == 0 {
@@ -243,6 +263,10 @@ func Synthesize(ctx context.Context, eng tts.Engine, in SynthInput) (SynthOutput
 	}
 	if len(cues) == 0 {
 		return SynthOutput{}, fmt.Errorf("没有产生任何 cues")
+	}
+	// 合成用的是同音/同义改写后的文本；字幕要显示原词，否则读者会看到"重度监管"这种替身
+	for i := range cues {
+		cues[i].Text = RestorePronounce(cues[i].Text, in.Pronounce)
 	}
 	for i := range cues {
 		if cues[i].End > total {
