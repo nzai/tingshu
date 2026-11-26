@@ -136,7 +136,7 @@ async function startBuild(book, num, btn) {
   setTimeout(poll, 1500);
 }
 
-async function openChapter(book, num, btn) {
+async function openChapter(book, num, btn, opts = {}) {
   document.querySelectorAll("#tree .ch.active").forEach((n) => n.classList.remove("active"));
   if (btn) btn.classList.add("active");
   Object.assign(state, { book, num, active: -1, follow: true, view: "narration" });
@@ -147,7 +147,8 @@ async function openChapter(book, num, btn) {
   // iOS Safari 不接受"await 之后"再播（会当成自动播放拦截）。
   audio.src = `/api/audio?${q}`;
   audio.load();
-  const started = audio.play();
+  const started = opts.autoplay === false ? null : audio.play();
+  try { localStorage.setItem("last", JSON.stringify({ book, num })); } catch (e) {}
 
   const data = await (await fetch(`/api/chapter?${q}`)).json();
   state.cues = data.cues || [];
@@ -454,6 +455,7 @@ $("#import").onsubmit = async (e) => {
   await loadLibrary();
 };
 $("#open-list").onclick = () => document.body.classList.toggle("reading");
+$("#reload").onclick = () => window.location.reload();
 $("#close-list").onclick = () => document.body.classList.add("reading");
 $("#view").onclick = () => {
   state.view = state.view === "source" ? "narration" : "source";
@@ -486,5 +488,12 @@ audio.addEventListener("pause", updateClock);
 setInterval(savePosition, 5000);
 window.addEventListener("beforeunload", savePosition);
 
-loadLibrary();
+loadLibrary().then(() => {
+  // 刷新页面后回到刚才那一章：位置仍然从 localStorage 恢复，只是不自动出声
+  let last = null;
+  try { last = JSON.parse(localStorage.getItem("last") || "null"); } catch (e) {}
+  if (last && last.book && last.num) {
+    openChapter(last.book, last.num, null, { autoplay: false });
+  }
+});
 requestAnimationFrame(tick);
