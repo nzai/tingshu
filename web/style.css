@@ -96,7 +96,6 @@ body{
 #titlebar #view:not([hidden]){display:inline-flex; align-items:center}
 #titlebar #reload{display:inline-flex; align-items:center}
 #titlebar .tb:hover{color:var(--fg); border-color:var(--accent)}
-#open-list{display:none !important}
 #view:hover{color:var(--fg); border-color:var(--accent)}
 
 #reader{flex:1; overflow:auto; padding:26px 30px 30vh; scroll-behavior:smooth}
@@ -155,15 +154,14 @@ body{
   #tree{flex:1; min-height:0; overflow:auto}
   #stage{flex:1 1 auto; min-height:0}
   #reader{flex:1 1 auto; min-height:0; overflow:auto; padding:16px 16px 20px}
-  #player{flex:0 0 auto; padding-bottom:calc(14px + env(safe-area-inset-bottom))}
-  #titlebar{padding:10px 14px}
+  #player{flex:0 0 auto; padding-bottom:calc(14px + env(safe-area-inset-bottom, 0px))}
+  #titlebar{padding:calc(10px + env(safe-area-inset-top, 0px)) 14px 10px}
   .empty{margin-top:10px}
   .empty .stats{grid-template-columns:repeat(2,1fr)}
   .empty .tips{font-size:12.5px; line-height:1.95}
   body.reading #sidebar{display:none}
   #sidebar header #close-list{display:inline-flex}
-  #titlebar #open-list{display:none !important}
-  body.reading #titlebar #open-list{display:inline-flex !important; align-items:center;
+  #titlebar   body.reading #titlebar #open-list{display:inline-flex !important; align-items:center;
     min-height:38px; padding:8px 13px; font-size:13px}
   #titlebar{flex-wrap:nowrap; gap:8px}
   #titlebar h2{font-size:15px}
