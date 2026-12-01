@@ -14,6 +14,7 @@ import (
 	"github.com/nzai/tingshu/internal/library"
 	"github.com/nzai/tingshu/internal/llm"
 	"github.com/nzai/tingshu/internal/pdf"
+	"github.com/nzai/tingshu/internal/asr"
 	"github.com/nzai/tingshu/internal/store"
 	"github.com/nzai/tingshu/internal/tts"
 
@@ -33,6 +34,8 @@ type Deps struct {
 	// TTS 是默认引擎；Engines 是全部已注册的引擎，按书的 book.json 里的 engine 字段挑选。
 	TTS     tts.Engine
 	Engines map[string]tts.Engine
+	// ASR 可选：用台式机的 whisper 转写生成的音频，把字幕时间改成实测值。
+	ASR *asr.Runner
 	Workers  int
 	FFmpeg   string
 	FFprobe  string
@@ -332,8 +335,29 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 			return err
 		}
 		if out.CueSource == "estimated" {
-			// 引擎没给句边界（例如本地克隆引擎）：把估算的句首往真实停顿上挪
+			// 引擎没给句边界（例如本地克隆引擎）：先按停顿粗调
 			out.Cues = SnapCues(ctx, deps.FFmpeg, audioPath, out.Cues)
+			// 再让 ASR 把每句的起止时间测出来（更准，还能发现漏念的段落）
+			if deps.ASR != nil {
+				segs, err := deps.ASR.Transcribe(ctx, audioPath)
+				switch {
+				case err != nil:
+					fmt.Fprintf(os.Stderr, "警告: ASR 对齐失败，保留估算时间轴: %v\n", err)
+				case len(segs) > 0:
+					sents := make([]string, len(out.Cues))
+					for i := range out.Cues {
+						sents[i] = out.Cues[i].Text
+					}
+					for i, sp := range asr.Align(segs, sents) {
+						if sp.End > sp.Start {
+							out.Cues[i].Start, out.Cues[i].End = sp.Start, sp.End
+						}
+					}
+					// 首句从 0 起，末句收到音频末尾，避免留白
+					out.Cues[0].Start = 0
+					out.Cues[len(out.Cues)-1].End = out.TotalSeconds
+				}
+			}
 		}
 		report("synthesizing", ch.Num, len(out.Cues), len(out.Cues))
 		_ = WriteCues(cuesPath, out.Cues)

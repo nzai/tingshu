@@ -21,6 +21,15 @@ tts:
       speaker_ref: data/voice/mark-12s.mp3
       lang: zh
       label: Mark 克隆
+# 字幕强制对齐：把生成的音频送到台式机的 whisper 上转写，用实测时间校正字幕。
+# 只在「重新合成」时跑一次（每章约 3 分钟），结果写进 cues.json。
+asr:
+  enabled: true
+  ssh_host: desktop
+  work_dir: 'D:\ai\projects\whisper'
+  whisper_cli: 'D:\ai\projects\whisper\bin\Release\whisper-cli.exe'
+  model: 'D:\ai\python\models\whisper\ggml-large-v3-turbo-q5_0.bin'
+
 ffmpeg:
   ffmpeg: ffmpeg
   ffprobe: ffprobe

@@ -15,6 +15,7 @@ type Config struct {
 	Auth    Auth    `yaml:"auth"`
 	LLM     LLM     `yaml:"llm"`
 	TTS     TTS     `yaml:"tts"`
+	ASR     ASR     `yaml:"asr"`
 	Limits  Limits  `yaml:"limits"`
 	Poppler Poppler `yaml:"poppler"`
 	FFmpeg  FFmpeg  `yaml:"ffmpeg"`
@@ -82,6 +83,16 @@ type Engine struct {
 	SpeakerRef string `yaml:"speaker_ref"`
 	Lang       string `yaml:"lang"`
 	Label      string `yaml:"label"`
+}
+
+// ASR 是可选的字幕对齐器：把生成的音频送到台式机上的 whisper 转写，
+// 用带时间戳的文本校正每句话的起止时间。
+type ASR struct {
+	Enabled    bool   `yaml:"enabled"`
+	SSHHost    string `yaml:"ssh_host"`
+	WorkDir    string `yaml:"work_dir"`
+	WhisperCLI string `yaml:"whisper_cli"`
+	Model      string `yaml:"model"`
 }
 
 // Limits 是上传等硬上限。

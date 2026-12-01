@@ -33,6 +33,7 @@ func main() {
 		newAddCmd(&cfgPath),
 		newRebuildCmd(&cfgPath),
 		newVerifyCmd(&cfgPath),
+		newAlignASRCmd(&cfgPath),
 	)
 
 	if err := root.Execute(); err != nil {

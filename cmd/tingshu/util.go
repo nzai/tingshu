@@ -5,10 +5,12 @@ import (
 	"os"
 	"time"
 
+	"github.com/nzai/tingshu/internal/asr"
 	"github.com/nzai/tingshu/internal/config"
 	"github.com/nzai/tingshu/internal/llm"
 	"github.com/nzai/tingshu/internal/pdf"
 	"github.com/nzai/tingshu/internal/pipeline"
+	"github.com/nzai/tingshu/internal/store"
 	"github.com/nzai/tingshu/internal/tts"
 )
 
@@ -58,7 +60,12 @@ func newDeps(cfg *config.Config, node func(phase string, ch, total, sub, subTota
 	if err != nil {
 		return pipeline.Deps{}, err
 	}
+	var asrRunner *asr.Runner
+	if cfg.ASR.Enabled {
+		asrRunner = &asr.Runner{Cfg: cfg.ASR, FFmpeg: cfg.FFmpeg.FFmpeg}
+	}
 	return pipeline.Deps{
+		ASR:     asrRunner,
 		LLM:     llm.New(cfg.LLM),
 		PDF:     pdf.NewRunner(cfg.Poppler),
 		TTS:     engine,
@@ -69,3 +76,6 @@ func newDeps(cfg *config.Config, node func(phase string, ch, total, sub, subTota
 		Node:    node,
 	}, nil
 }
+
+// storeLoad 是 store.Load 的薄别名，供 cmd 层少写一个 import。
+func storeLoad(path string, v any) bool { return store.Load(path, v) }
