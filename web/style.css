@@ -161,8 +161,10 @@ body{
   .empty .tips{font-size:12.5px; line-height:1.95}
   body.reading #sidebar{display:none}
   #sidebar header #close-list{display:inline-flex}
-  #titlebar   body.reading #titlebar #open-list{display:inline-flex !important; align-items:center;
-    min-height:38px; padding:8px 13px; font-size:13px}
+  /* 手机端目录开关常驻：首屏就是书库列表，正在听时它是一个抽屉，
+     两种状态下点它都能来回切。44px 是 iOS 建议的最小点击区。 */
+  #titlebar #open-list{display:inline-flex; align-items:center;
+    min-height:44px; padding:6px 12px; font-size:13px; touch-action:manipulation; flex:0 0 auto}
   #titlebar{flex-wrap:nowrap; gap:8px}
   #titlebar h2{font-size:15px}
 }

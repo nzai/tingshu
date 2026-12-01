@@ -170,6 +170,7 @@ async function openChapter(book, num, btn, opts = {}) {
   $("#player").hidden = false;
   $("#view").hidden = false;
   if (window.innerWidth <= 760) document.body.classList.add("reading");
+  syncDrawer();
   state.resumeAt = Number(localStorage.getItem(`pos:${book}:${num}`) || 0);
   $("#subtitle").textContent = "—";
   updateClock();
@@ -454,9 +455,17 @@ $("#import").onsubmit = async (e) => {
   $("#import").hidden = true;
   await loadLibrary();
 };
-$("#open-list").onclick = () => document.body.classList.toggle("reading");
+// 目录抽屉：手机上是一个开关，两种状态下都能点
+$("#open-list").onclick = () => {
+  document.body.classList.toggle("reading");
+  syncDrawer();
+};
+function syncDrawer() {
+  const open = !document.body.classList.contains("reading");
+  $("#open-list").textContent = open ? "✕ 收起" : "☰ 目录";
+}
 $("#reload").onclick = () => window.location.reload();
-$("#close-list").onclick = () => document.body.classList.add("reading");
+$("#close-list").onclick = () => { document.body.classList.add("reading"); syncDrawer(); };
 $("#view").onclick = () => {
   state.view = state.view === "source" ? "narration" : "source";
   state.active = -1;
