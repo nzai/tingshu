@@ -20,6 +20,51 @@ audio.setAttribute("playsinline", "");
 audio.hidden = true;
 document.body.appendChild(audio); // iOS 对脱离文档的 <audio> 更挑剔，挂到 DOM 上更稳
 
+// 浏览器 <audio>.volume 最大只有 1.0，要做到 200% 必须走 Web Audio 的增益节点。
+// 超过 100% 时用一个软限幅器压一下，避免削波失真。
+let audioCtx = null, gainNode = null, volume = 100;
+function ensureAudioGraph() {
+  if (audioCtx) return;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return; // 老浏览器就退回 volume 0~1
+  try {
+    audioCtx = new AC();
+    const src = audioCtx.createMediaElementSource(audio);
+    gainNode = audioCtx.createGain();
+    const limiter = audioCtx.createDynamicsCompressor();
+    limiter.threshold.value = -3;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.25;
+    src.connect(gainNode).connect(limiter).connect(audioCtx.destination);
+  } catch (e) {
+    audioCtx = null;
+  }
+}
+function applyVolume() {
+  const pct = Math.max(0, Math.min(200, Number(volume) || 0));
+  if (gainNode) gainNode.gain.value = pct / 100;
+  else audio.volume = Math.min(1, pct / 100); // 无 Web Audio 时只能到 100%
+  $("#vol-pct").textContent = pct + "%";
+  $("#volume").value = String(pct);
+  $("#vol-icon").textContent = pct === 0 ? "🔇" : pct > 120 ? "🔊" : "🔉";
+}
+try {
+  const saved = localStorage.getItem("volume");
+  if (saved !== null) volume = Number(saved);
+} catch (e) {}
+$("#volume").oninput = (e) => {
+  volume = Number(e.target.value);
+  try { localStorage.setItem("volume", String(volume)); } catch (e) {}
+  applyVolume();
+};
+$("#vol-icon").onclick = () => {
+  volume = volume === 0 ? 100 : 0;
+  try { localStorage.setItem("volume", String(volume)); } catch (e) {}
+  applyVolume();
+};
+
 const fmt = (sec) => {
   sec = Math.max(0, Math.floor(sec || 0));
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
@@ -145,6 +190,8 @@ async function openChapter(book, num, btn, opts = {}) {
 
   // 选中章节就开播：必须在点击手势里同步调用 play()，
   // iOS Safari 不接受"await 之后"再播（会当成自动播放拦截）。
+  ensureAudioGraph();
+  if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
   audio.src = `/api/audio?${q}`;
   audio.load();
   const started = opts.autoplay === false ? null : audio.play();
@@ -420,7 +467,12 @@ function savePosition() {
   }
 }
 
-$("#play").onclick = () => { if (audio.src) audio.paused ? audio.play() : audio.pause(); };
+$("#play").onclick = () => {
+  if (!audio.src) return;
+  ensureAudioGraph();
+  if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+  audio.paused ? audio.play() : audio.pause();
+};
 $("#back15").onclick = () => { audio.currentTime = Math.max(0, audio.currentTime - 15); };
 $("#fwd15").onclick = () => { audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + 15); };
 $("#seek").oninput = (e) => { if (audio.duration) audio.currentTime = (e.target.value / 1000) * audio.duration; };
@@ -497,6 +549,7 @@ audio.addEventListener("pause", updateClock);
 setInterval(savePosition, 5000);
 window.addEventListener("beforeunload", savePosition);
 
+applyVolume();
 loadLibrary().then(() => {
   // 刷新页面后回到刚才那一章：位置仍然从 localStorage 恢复，只是不自动出声
   let last = null;

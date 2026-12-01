@@ -71,6 +71,11 @@
       <button id="fwd15" title="前进 15 秒">+15s</button>
       <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="进度">
       <span id="clock">00:00 / 00:00</span>
+      <div id="vol" title="音量（可放大到 200%）">
+        <button id="vol-icon" type="button" aria-label="静音">🔊</button>
+        <input id="volume" type="range" min="0" max="200" step="5" value="100" aria-label="音量">
+        <b id="vol-pct">100%</b>
+      </div>
     </div>
   </footer>
 </main>
