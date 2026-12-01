@@ -356,6 +356,7 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 					// 首句从 0 起，末句收到音频末尾，避免留白
 					out.Cues[0].Start = 0
 					out.Cues[len(out.Cues)-1].End = out.TotalSeconds
+					out.CueSource = "asr"
 				}
 			}
 		}
