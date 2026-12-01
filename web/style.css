@@ -120,12 +120,15 @@ body{
 
 #player{border-top:1px solid var(--line); background:var(--sub); padding:10px 22px 14px}
 #subtitle{min-height:1.55em; color:var(--fg); font-size:14.5px; padding:2px 0 9px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; opacity:.9}
-#controls{display:flex; align-items:center; gap:11px}
+/* 控制栏：宽屏一行（播放 / 进度 / 时间 / 音量），窄屏自动折成两行
+   —— 进度条独占第一行，播放键、时间、音量在第二行，谁都不会被挤掉。 */
+#controls{display:flex; align-items:center; gap:11px; flex-wrap:wrap}
 #controls button{background:var(--btn); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:7px 11px; cursor:pointer; font-size:12.5px}
 #controls button:hover{border-color:var(--accent)}
 #play{min-width:62px; font-size:13px !important}
-#seek{flex:1; accent-color:var(--accent); height:3px}
-#clock{color:var(--dim); font-size:11.5px; font-variant-numeric:tabular-nums; min-width:92px; text-align:right}
+#seek{flex:1 1 200px; min-width:120px; accent-color:var(--accent); height:3px}
+#clock{color:var(--dim); font-size:11.5px; font-variant-numeric:tabular-nums; min-width:86px;
+  text-align:right; flex:0 0 auto; white-space:nowrap}
 
 /* 空状态 */
 .empty{max-width:660px; margin:5vh auto 0; padding:0 6px}
@@ -198,6 +201,12 @@ body{
 #volume{width:88px; accent-color:var(--accent); height:3px}
 #vol-pct{font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums; min-width:34px; text-align:right}
 @media (max-width:760px){
-  #volume{width:64px}
+  /* 两行：进度条 / 播放·时间·音量 */
+  #controls{gap:8px 10px; row-gap:10px}
+  #seek{flex:1 1 100%; order:-1; min-width:0}
+  #play{min-width:56px; flex:0 0 auto}
+  #clock{flex:1 1 auto; text-align:left; min-width:0}
+  #vol{flex:0 0 auto}
+  #volume{width:72px}
   #vol-pct{display:none}
 }

@@ -473,8 +473,6 @@ $("#play").onclick = () => {
   if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
   audio.paused ? audio.play() : audio.pause();
 };
-$("#back15").onclick = () => { audio.currentTime = Math.max(0, audio.currentTime - 15); };
-$("#fwd15").onclick = () => { audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + 15); };
 $("#seek").oninput = (e) => { if (audio.duration) audio.currentTime = (e.target.value / 1000) * audio.duration; };
 $("#refresh").onclick = loadLibrary;
 
