@@ -195,11 +195,23 @@ body{
 .theme-actions .cancel{background:transparent; color:var(--dim)}
 .theme-actions .who{color:var(--dim); font-size:12px; margin-left:auto}
 
-#vol{display:flex; align-items:center; gap:6px; flex:0 0 auto}
+#vol{position:relative; display:flex; align-items:center; flex:0 0 auto}
+#vol-pop{position:absolute; right:0; bottom:calc(100% + 10px); z-index:30;
+  display:flex; flex-direction:column; align-items:center; gap:8px;
+  background:var(--bg); border:1px solid var(--line); border-radius:12px;
+  padding:10px 8px; box-shadow:0 8px 26px var(--shadow)}
+#vol-pop[hidden]{display:none}
+#vol-pop::after{content:""; position:absolute; right:14px; bottom:-6px; width:10px; height:10px;
+  background:var(--bg); border-right:1px solid var(--line); border-bottom:1px solid var(--line);
+  transform:rotate(45deg)}
+/* 垂直滑轨：Safari 用 writing-mode，其它浏览器靠 appearance */
+#volume{writing-mode:vertical-lr; direction:rtl; width:32px; height:120px;
+  accent-color:var(--accent); touch-action:none}
+#vol-pop #vol-mute{font-size:11px; padding:3px 8px; border-radius:6px}
+#vol-pop #vol-pct{font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums}
 #vol-icon{background:none; border:0; cursor:pointer; font-size:13px; padding:0 2px; color:var(--dim); line-height:1}
 #vol-icon:hover{color:var(--fg)}
-#volume{width:88px; accent-color:var(--accent); height:3px}
-#vol-pct{font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums; min-width:34px; text-align:right}
+
 @media (max-width:760px){
   /* 两行：进度条 / 播放·时间·音量 */
   #controls{gap:8px 10px; row-gap:10px}
@@ -207,6 +219,17 @@ body{
   #play{min-width:56px; flex:0 0 auto}
   #clock{flex:1 1 auto; text-align:left; min-width:0}
   #vol{flex:0 0 auto}
-  #volume{width:72px}
-  #vol-pct{display:none}
 }
+
+/* 章节准备遮罩：盖住正文与播放条，音频真正可播才撤 */
+#cover{position:absolute; inset:0; z-index:25; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; gap:14px; background:var(--bg);
+  opacity:.96; text-align:center; padding:24px}
+#stage{position:relative}
+#cover[hidden]{display:none}
+#cover p{margin:0; color:var(--fg); font-size:14px}
+#cover #cover-hint{color:var(--dim); font-size:12px; max-width:20em; line-height:1.7}
+.spinner{width:26px; height:26px; border-radius:50%;
+  border:2px solid var(--line); border-top-color:var(--accent);
+  animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}

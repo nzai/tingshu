@@ -59,11 +59,29 @@ $("#volume").oninput = (e) => {
   try { localStorage.setItem("volume", String(volume)); } catch (e) {}
   applyVolume();
 };
-$("#vol-icon").onclick = () => {
+$("#vol-icon").onclick = (e) => {
+  e.stopPropagation();
+  $("#vol-pop").hidden = !$("#vol-pop").hidden;
+};
+$("#vol-mute").onclick = (e) => {
+  e.stopPropagation();
   volume = volume === 0 ? 100 : 0;
   try { localStorage.setItem("volume", String(volume)); } catch (e) {}
   applyVolume();
 };
+document.addEventListener("click", (e) => {
+  const pop = $("#vol-pop");
+  if (!pop.hidden && !pop.contains(e.target) && e.target.id !== "vol-icon") pop.hidden = true;
+});
+$("#vol-pop").addEventListener("click", (e) => e.stopPropagation());
+
+// 章节准备遮罩：在音频真正可播之前盖住正文，避免"文字在滚、却没有声音"
+function showCover(text, hint) {
+  $("#cover-text").textContent = text || "正在准备这一章…";
+  $("#cover-hint").textContent = hint || "";
+  $("#cover").hidden = false;
+}
+function hideCover() { $("#cover").hidden = true; }
 
 const fmt = (sec) => {
   sec = Math.max(0, Math.floor(sec || 0));
@@ -164,6 +182,7 @@ function renderEmpty(lib) {
 async function startBuild(book, num, btn) {
   btn.classList.add("active");
   btn.innerHTML = `${num}. 排队中…`;
+  showCover(`第 ${num} 章还没有音频`, "正在排队生成，好了会自动打开");
   const res = await fetch("/api/build", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ book, n: num }),
@@ -173,6 +192,8 @@ async function startBuild(book, num, btn) {
   const poll = async () => {
     const st = await (await fetch(`/api/job?id=${job.id}`)).json();
     btn.innerHTML = `${num}. ${st.done ? (st.err ? "失败" : "好了，点开听") : st.phase}`;
+    if (!st.done) $("#cover-text").textContent = `第 ${num} 章正在生成…`;
+    if (st.err) { $("#cover-text").textContent = "生成失败"; $("#cover-hint").textContent = st.err; }
     if (!st.done) { setTimeout(poll, 2000); return; }
     if (st.err) { btn.title = st.err; return; }
     await loadLibrary();
@@ -192,6 +213,21 @@ async function openChapter(book, num, btn, opts = {}) {
   // iOS Safari 不接受"await 之后"再播（会当成自动播放拦截）。
   ensureAudioGraph();
   if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+
+  showCover(`正在准备第 ${num} 章…`, "首次打开要从服务器取音频，通常几秒；慢的话再等等");
+  let covered = true;
+  const uncover = () => { if (covered) { covered = false; hideCover(); } };
+  audio.addEventListener("canplay", uncover, { once: true });
+  audio.addEventListener("error", () => {
+    if (!covered) return;
+    covered = false;
+    showCover("这一章暂时打不开", "可能是音频还没生成，或网络中断。点右上角刷新重试");
+  }, { once: true });
+  setTimeout(() => {
+    if (!covered) return;
+    $("#cover-hint").textContent = "比平时慢，正在继续加载…";
+  }, 12000);
+
   audio.src = `/api/audio?${q}`;
   audio.load();
   const started = opts.autoplay === false ? null : audio.play();

@@ -61,6 +61,12 @@
     <button id="reload" class="tb" title="重新加载页面（装成应用后浏览器没有刷新键）">⟳ 刷新</button>
   </header>
 
+  <div id="cover" hidden>
+    <div class="spinner" aria-hidden="true"></div>
+    <p id="cover-text">正在准备这一章…</p>
+    <p id="cover-hint"></p>
+  </div>
+
   <section id="reader"><p class="hint">左侧选一章。点开后会显示原文，声音跟着文字走。</p></section>
 
   <footer id="player" hidden>
@@ -69,10 +75,14 @@
       <button id="play" title="播放/暂停">▶</button>
       <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="进度">
       <span id="clock">00:00 / 00:00</span>
-      <div id="vol" title="音量（可放大到 200%）">
-        <button id="vol-icon" type="button" aria-label="静音">🔊</button>
-        <input id="volume" type="range" min="0" max="200" step="5" value="100" aria-label="音量">
-        <b id="vol-pct">100%</b>
+      <div id="vol">
+        <button id="vol-icon" type="button" aria-label="音量" title="音量">🔊</button>
+        <div id="vol-pop" hidden>
+          <b id="vol-pct">100%</b>
+          <input id="volume" type="range" min="0" max="200" step="5" value="100"
+                 aria-label="音量" orient="vertical">
+          <button id="vol-mute" type="button">静音</button>
+        </div>
       </div>
     </div>
   </footer>
