@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="听书">
+  <title>tingshu</title>
+  <script>
+    // 首屏就把皮肤定下来，避免闪一下浅色再变深色
+    try { document.documentElement.dataset.theme = localStorage.getItem("theme") || "shu"; } catch (e) {}
+  </script>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#7c6647">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<aside id="sidebar">
+  <header>
+    <div class="top">
+      <img class="mark" src="/icon.svg" alt="">
+      <h1>听书</h1>
+      <button id="theme-btn" title="换肤">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3a9 9 0 1 0 0 18 2.4 2.4 0 0 0 0-4.8 2 2 0 0 1 0-4h4.4A4.6 4.6 0 0 0 21 7.4C20 4.7 16.4 3 12 3Z"/>
+          <circle cx="7.4" cy="10.6" r="1.15" fill="currentColor" stroke="none"/>
+          <circle cx="11.2" cy="7" r="1.15" fill="currentColor" stroke="none"/>
+          <circle cx="15.6" cy="8.4" r="1.15" fill="currentColor" stroke="none"/>
+        </svg><span>皮肤</span>
+      </button>
+    </div>
+    <div class="tools">
+      <button id="import-btn" title="导入 PDF">＋ 导入</button>
+      <button id="refresh" title="重新扫描书库">⟳ 刷新</button>
+      <button id="close-list" title="收起目录">⌄ 收起</button>
+    </div>
+  </header>
+  <form id="import" hidden>
+    <p class="hint">导入一本 PDF。音频点开章节时才生成。</p>
+    <input id="imp-author" placeholder="作者（留空读 PDF 元数据）">
+    <input id="imp-title" placeholder="书名（留空读 PDF 元数据）">
+    <input id="imp-file" type="file" accept="application/pdf">
+    <div class="row">
+      <button type="submit">开始导入</button>
+      <button type="button" id="imp-cancel">取消</button>
+    </div>
+    <p id="imp-msg" class="hint"></p>
+  </form>
+  <nav id="tree"><p class="hint">正在扫描书库…</p></nav>
+</aside>
+
+<main id="stage">
+  <header id="titlebar">
+    <button id="open-list" class="tb" title="打开/收起目录">☰ 目录</button>
+    <h2 id="chapter-title">选一章开始</h2>
+    <span id="chapter-meta"></span>
+    <button id="view" class="tb" hidden title="在讲解稿和原书原文之间切换">看原文</button>
+    <button id="reload" class="tb" title="重新加载页面（装成应用后浏览器没有刷新键）">⟳ 刷新</button>
+  </header>
+
+  <section id="reader"><p class="hint">左侧选一章。点开后会显示原文，声音跟着文字走。</p></section>
+
+  <footer id="player" hidden>
+    <div id="subtitle">—</div>
+    <div id="controls">
+      <button id="back15" title="后退 15 秒">−15s</button>
+      <button id="play" title="播放/暂停">▶</button>
+      <button id="fwd15" title="前进 15 秒">+15s</button>
+      <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="进度">
+      <span id="clock">00:00 / 00:00</span>
+      <div id="vol" title="音量（可放大到 200%）">
+        <button id="vol-icon" type="button" aria-label="静音">🔊</button>
+        <input id="volume" type="range" min="0" max="200" step="5" value="100" aria-label="音量">
+        <b id="vol-pct">100%</b>
+      </div>
+    </div>
+  </footer>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>

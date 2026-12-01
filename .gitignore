@@ -1,6 +1,13 @@
-# If you prefer the allow list template instead of the deny list, see community template:
-# https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
-#
+# --- tingshu 项目特有 ---
+.gocache/
+.gomodcache/
+.superpowers/
+# 运行期数据：书库、音频、任务记录、密钥
+data/
+bin/
+config.yaml
+
+# --- Go 通用（保留 GitHub 模板部分）---
 # Binaries for programs and plugins
 *.exe
 *.exe~
@@ -19,9 +26,6 @@ coverage.xml
 *.coverprofile
 profile.cov
 
-# Dependency directories (remove the comment below to include it)
-# vendor/
-
 # Go workspace file
 go.work
 go.work.sum
@@ -30,5 +34,5 @@ go.work.sum
 .env
 
 # Editor/IDE
-# .idea/
-# .vscode/
+.idea/
+.vscode/

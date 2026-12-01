@@ -1,0 +1,170 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/nzai/tingshu/internal/config"
+	"github.com/nzai/tingshu/internal/pdf"
+	"github.com/nzai/tingshu/internal/pipeline"
+)
+
+// Server 把书库、认证与静态前端拼成一个 http.Handler。
+type Server struct {
+	cfg  *config.Config
+	auth *Authenticator
+	web  fs.FS
+	ext     *pdf.Extractor
+	deps    pipeline.Deps
+	jobs    *Jobs
+	logFile *os.File
+}
+
+// New 建服务。
+func New(cfg *config.Config, auth *Authenticator, web fs.FS, deps pipeline.Deps) *Server {
+	s := &Server{cfg: cfg, auth: auth, web: web, ext: pdf.NewRunner(cfg.Poppler), deps: deps}
+	s.jobs = NewJobs(deps, filepath.Join(cfg.DataDir, "jobs"), s.runBuild)
+	if f, err := os.OpenFile(filepath.Join(cfg.DataDir, "access.log"),
+		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+		s.logFile = f
+	}
+	return s
+}
+
+// runBuild 在 worker 里跑一章：懒生成的实际执行点。
+func (s *Server) runBuild(ctx context.Context, job *Job) {
+	bookDir, ok := s.resolveBook(job.Book)
+	if !ok {
+		s.jobs.Finish(job, fmt.Errorf("书不存在"))
+		return
+	}
+	deps := s.deps
+	deps.Node = func(phase string, ch, total, sub, subTotal int) {
+		if subTotal > 0 {
+			s.jobs.Update(job, fmt.Sprintf("%s %d/%d", phase, sub, subTotal))
+			return
+		}
+		s.jobs.Update(job, phase)
+	}
+	err := pipeline.Build(ctx, deps, bookDir, pipeline.Options{OnlyChapter: job.Chapter})
+	s.jobs.Finish(job, err)
+}
+
+// Handler 组装路由与中间件。
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("/", s.handleIndex)
+	mux.HandleFunc("/theme", s.handleThemePage)
+	mux.HandleFunc("/api/library", s.handleLibrary)
+	mux.HandleFunc("/api/chapter", s.handleChapter)
+	mux.HandleFunc("/api/audio", s.handleAudio)
+	mux.HandleFunc("/api/fig", s.handleFigure)
+	mux.HandleFunc("/api/books", s.handleUpload)
+	mux.HandleFunc("/api/build", s.handleBuild)
+	mux.HandleFunc("/api/job", s.handleJob)
+
+	return s.withAccessLog(s.withAuth(mux))
+}
+
+// withAccessLog 把每条请求写进 data/access.log，手机上出问题时能看出是哪一步断了。
+func (s *Server) withAccessLog(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := &statusRecorder{ResponseWriter: w, status: 200}
+		next.ServeHTTP(rec, r)
+		if s.logFile != nil {
+			fmt.Fprintf(s.logFile, "%s\t%d\t%s\t%s\t%s\n",
+				time.Now().Format("2006-01-02 15:04:05"), rec.status,
+				r.Method, r.URL.Path, r.UserAgent())
+		}
+	})
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+// withAuth 处理 token 换 cookie，并校验其余请求。
+func (s *Server) withAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		now := time.Now()
+
+		if token := r.URL.Query().Get("token"); token != "" {
+			if !s.auth.CheckToken(token) {
+				http.Error(w, "token 不对", http.StatusUnauthorized)
+				return
+			}
+			http.SetCookie(w, &http.Cookie{
+				Name: cookieName, Value: s.auth.Issue(now),
+				Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
+				Secure: r.Header.Get("X-Forwarded-Proto") == "https",
+				MaxAge: int(s.auth.TTL.Seconds()),
+			})
+			// 把 token 从地址栏去掉
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		}
+
+		if c, err := r.Cookie(cookieName); err == nil && s.auth.Valid(c.Value, now) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		http.Error(w, "需要登录：用带 ?token= 的地址打开一次", http.StatusUnauthorized)
+	})
+}
+
+// handleThemePage 把旧链接（换肤曾经是独立整页）带回主界面。
+func (s *Server) handleThemePage(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		s.serveAsset(w, r)
+		return
+	}
+	raw, err := fs.ReadFile(s.web, "index.html")
+	if err != nil {
+		http.Error(w, "前端没打包进来", http.StatusInternalServerError)
+		return
+	}
+	// 不做缓存：手机 Safari 会缓存旧 JS，导致"电脑正常、手机白屏"这种幽灵问题
+	w.Header().Set("Cache-Control", "no-store, must-revalidate")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(raw)
+}
+
+func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, "/")
+	raw, err := fs.ReadFile(s.web, name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store, must-revalidate")
+	switch {
+	case strings.HasSuffix(name, ".js"):
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	case strings.HasSuffix(name, ".css"):
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	case strings.HasSuffix(name, ".svg"):
+		w.Header().Set("Content-Type", "image/svg+xml")
+	case strings.HasSuffix(name, ".png"):
+		w.Header().Set("Content-Type", "image/png")
+	case strings.HasSuffix(name, ".webmanifest"):
+		w.Header().Set("Content-Type", "application/manifest+json")
+	}
+	w.Write(raw)
+}

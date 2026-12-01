@@ -1,0 +1,35 @@
+addr: 127.0.0.1:3999
+data_dir: ./data
+auth:
+  token: ""
+llm:
+  base_url: http://127.0.0.1:3425/v1
+  model: opencode-go/deepseek-v4.1-flash
+  max_tokens: 32000
+  timeout: 15m
+tts:
+  default_engine: edge
+  workers: 2
+  engines:
+    - id: edge
+      type: exec
+      command: [/home/peter/projects/.audiobook/venv/bin/python, tools/edge_bridge.py]
+    # 台式机上的 llama.cpp Qwen3-TTS（音色克隆）。只在 start-tts.ps1 跑着时可用。
+    - id: qwen
+      type: llama_tts
+      base_url: http://127.0.0.1:9931
+      speaker_ref: data/voice/mark-12s.mp3
+      lang: zh
+      label: Mark 克隆
+# 字幕强制对齐：把生成的音频送到台式机的 whisper 上转写，用实测时间校正字幕。
+# 只在「重新合成」时跑一次（每章约 3 分钟），结果写进 cues.json。
+asr:
+  enabled: true
+  ssh_host: desktop
+  work_dir: 'D:\ai\projects\whisper'
+  whisper_cli: 'D:\ai\projects\whisper\bin\Release\whisper-cli.exe'
+  model: 'D:\ai\python\models\whisper\ggml-large-v3-turbo-q5_0.bin'
+
+ffmpeg:
+  ffmpeg: ffmpeg
+  ffprobe: ffprobe
