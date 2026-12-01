@@ -80,3 +80,16 @@ func run(ctx context.Context, name string, args ...string) (string, error) {
 	}
 	return stdout.String(), nil
 }
+
+// ApplyFilter 用一个 ffmpeg 音频滤镜处理整段音频。
+func ApplyFilter(ctx context.Context, ffmpeg, in, out, filter string) error {
+	if ffmpeg == "" {
+		ffmpeg = "ffmpeg"
+	}
+	cmd := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-loglevel", "error",
+		"-y", "-i", in, "-af", filter, out)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("ffmpeg -af %s: %w %s", filter, err, strings.TrimSpace(string(b)))
+	}
+	return nil
+}

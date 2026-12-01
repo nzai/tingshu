@@ -33,6 +33,8 @@ type SynthInput struct {
 	Pronounce  map[string]string
 	FFmpeg     string
 	FFprobe    string
+	// Speed 是语速倍率（0.95 = 慢 5%）。引擎不支持时由拼接后的 atempo 实现。
+	Speed float64
 }
 
 // SynthOutput 是合成结果。
@@ -211,6 +213,10 @@ func Synthesize(ctx context.Context, eng tts.Engine, in SynthInput) (SynthOutput
 				return
 			}
 			results[i] = chunkResult{index: i, dur: dur, events: res.Events, text: chunk, wav: wav}
+			if os.Getenv("TINGSHU_DEBUG_TTS") != "" {
+				cps := float64(len([]rune(chunk))) / dur
+				fmt.Fprintf(os.Stderr, "[tts] chunk %02d  %3d字  %6.1fs  %4.1f 字/秒\n", i, len([]rune(chunk)), dur, cps)
+			}
 		}(i, chunk)
 	}
 	wg.Wait()
@@ -233,6 +239,17 @@ func Synthesize(ctx context.Context, eng tts.Engine, in SynthInput) (SynthOutput
 	allWAV := filepath.Join(in.WorkDir, "all.wav")
 	if err := audio.Concat(ctx, in.FFmpeg, wavs, allWAV); err != nil {
 		return SynthOutput{}, err
+	}
+
+	// 引擎不支持语速参数时，用 atempo 在整段上处理：音高不变，只拉长/缩短。
+	if in.Speed > 0 && in.Speed != 1 {
+		tempo := fmt.Sprintf("%.4f", in.Speed)
+		if err := audio.ApplyFilter(ctx, in.FFmpeg, allWAV, allWAV+".t.wav", "atempo="+tempo); err != nil {
+			return SynthOutput{}, err
+		}
+		if err := os.Rename(allWAV+".t.wav", allWAV); err != nil {
+			return SynthOutput{}, err
+		}
 	}
 	if err := audio.EncodeMP3(ctx, in.FFmpeg, allWAV, in.OutMP3); err != nil {
 		return SynthOutput{}, err
@@ -263,6 +280,14 @@ func Synthesize(ctx context.Context, eng tts.Engine, in SynthInput) (SynthOutput
 	}
 	if len(cues) == 0 {
 		return SynthOutput{}, fmt.Errorf("没有产生任何 cues")
+	}
+	if in.Speed > 0 && in.Speed != 1 {
+		// 音频被 atempo 拉长了，时间轴跟着放大同样的比例
+		scale := 1 / in.Speed
+		for i := range cues {
+			cues[i].Start *= scale
+			cues[i].End *= scale
+		}
 	}
 	// 合成用的是同音/同义改写后的文本；字幕要显示原词，否则读者会看到"重度监管"这种替身
 	for i := range cues {
@@ -324,3 +349,29 @@ func WriteAlign(path string, spans []AlignSpan) error {
 	return store.Save(path, spans)
 }
 
+
+// ParseRate 把 "+8%" / "-5%" 解析成 1.08 / 0.95；解析不出来就返回 0（表示不处理）。
+func ParseRate(rate string) float64 {
+	r := strings.TrimSpace(rate)
+	if r == "" || r == "+0%" {
+		return 0
+	}
+	sign := 1.0
+	switch r[0] {
+	case '+':
+		r = r[1:]
+	case '-':
+		sign = -1
+		r = r[1:]
+	default:
+		return 0
+	}
+	if !strings.HasSuffix(r, "%") {
+		return 0
+	}
+	var pct float64
+	if _, err := fmt.Sscanf(strings.TrimSuffix(r, "%"), "%f", &pct); err != nil {
+		return 0
+	}
+	return 1 + sign*pct/100
+}

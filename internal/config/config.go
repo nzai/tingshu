@@ -78,6 +78,10 @@ type Engine struct {
 	Type    string   `yaml:"type"`
 	Command []string `yaml:"command"`
 	BaseURL string   `yaml:"base_url"`
+	// llama_tts 用：参考音频、语言、界面显示名
+	SpeakerRef string `yaml:"speaker_ref"`
+	Lang       string `yaml:"lang"`
+	Label      string `yaml:"label"`
 }
 
 // Limits 是上传等硬上限。
@@ -180,8 +184,15 @@ func (c *Config) validate() error {
 			if e.BaseURL == "" {
 				return fmt.Errorf("tts 引擎 %q: http 类型必须给 base_url", e.ID)
 			}
+		case "llama_tts":
+			if e.BaseURL == "" {
+				return fmt.Errorf("tts 引擎 %q: llama_tts 类型必须给 base_url", e.ID)
+			}
+			if e.SpeakerRef == "" {
+				return fmt.Errorf("tts 引擎 %q: llama_tts 类型必须给 speaker_ref（参考音频）", e.ID)
+			}
 		default:
-			return fmt.Errorf("tts 引擎 %q: 不认识的类型 %q（只支持 exec / http）", e.ID, e.Type)
+			return fmt.Errorf("tts 引擎 %q: 不认识的类型 %q（只支持 exec / http / llama_tts）", e.ID, e.Type)
 		}
 	}
 	return nil

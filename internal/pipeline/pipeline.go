@@ -28,9 +28,11 @@ type LLM interface {
 
 // Deps 是注入的外部能力。
 type Deps struct {
-	LLM      LLM
-	PDF      pdf.Runner
-	TTS      tts.Engine
+	LLM LLM
+	PDF pdf.Runner
+	// TTS 是默认引擎；Engines 是全部已注册的引擎，按书的 book.json 里的 engine 字段挑选。
+	TTS     tts.Engine
+	Engines map[string]tts.Engine
 	Workers  int
 	FFmpeg   string
 	FFprobe  string
@@ -313,8 +315,13 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 			out.CueSource = "boundary"
 		}
 	} else {
-		out, err = Synthesize(ctx, deps.TTS, SynthInput{
+		eng := deps.TTS
+		if e, ok := deps.Engines[meta.TTS.Engine]; ok && meta.TTS.Engine != "" {
+			eng = e
+		}
+		out, err = Synthesize(ctx, eng, SynthInput{
 			Text: body, Voice: meta.TTS.Voice, Rate: meta.TTS.Rate, WorkDir: chDir,
+			Speed: ParseRate(meta.TTS.Rate),
 			Pronounce: loadPronounce(bookDir),
 			OutMP3:     audioPath,
 			Workers:    deps.Workers,
@@ -323,6 +330,10 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 		})
 		if err != nil {
 			return err
+		}
+		if out.CueSource == "estimated" {
+			// 引擎没给句边界（例如本地克隆引擎）：把估算的句首往真实停顿上挪
+			out.Cues = SnapCues(ctx, deps.FFmpeg, audioPath, out.Cues)
 		}
 		report("synthesizing", ch.Num, len(out.Cues), len(out.Cues))
 		_ = WriteCues(cuesPath, out.Cues)

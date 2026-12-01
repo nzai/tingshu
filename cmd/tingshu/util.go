@@ -62,6 +62,7 @@ func newDeps(cfg *config.Config, node func(phase string, ch, total, sub, subTota
 		LLM:     llm.New(cfg.LLM),
 		PDF:     pdf.NewRunner(cfg.Poppler),
 		TTS:     engine,
+		Engines: engines,
 		Workers: cfg.TTS.Workers,
 		FFmpeg:  cfg.FFmpeg.FFmpeg,
 		FFprobe: cfg.FFmpeg.FFprobe,
