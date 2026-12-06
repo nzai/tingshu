@@ -42,6 +42,17 @@
     <p class="hint">导入一本 PDF。音频点开章节时才生成。</p>
     <input id="imp-author" placeholder="作者（留空读 PDF 元数据）">
     <input id="imp-title" placeholder="书名（留空读 PDF 元数据）">
+    <div class="imp-row">
+      <label for="imp-engine">配音</label>
+      <select id="imp-engine"></select>
+      <select id="imp-voice"></select>
+      <select id="imp-rate">
+        <option value="+8%">语速 +8%</option>
+        <option value="+0%">语速 0%</option>
+        <option value="-5%">语速 −5%</option>
+        <option value="-10%">语速 −10%</option>
+      </select>
+    </div>
     <input id="imp-file" type="file" accept="application/pdf">
     <div class="row">
       <button type="submit">开始导入</button>

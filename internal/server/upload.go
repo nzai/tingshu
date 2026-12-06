@@ -55,13 +55,16 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			"这本书的 PDF 元数据里没有作者或书名，请在表单里填一下")
 		return
 	}
+	// 导入时就定好配音：引擎/音色/语速都可由前端指定，缺省回落到配置默认。
+	engineID := util.FirstNonEmpty(r.FormValue("engine"), s.cfg.TTS.DefaultEngine)
+	if _, ok := s.deps.Engines[engineID]; !ok {
+		engineID = s.cfg.TTS.DefaultEngine
+	}
+	voice := util.FirstNonEmpty(r.FormValue("voice"), s.cfg.TTS.DefaultVoice)
+	rate := util.FirstNonEmpty(r.FormValue("rate"), s.cfg.TTS.DefaultRate)
 	book, err := library.Import(s.cfg.DataDir, library.ImportRequest{
 		PDFPath: tmp.Name(), Author: author, Title: title,
-		TTS: library.BookTTS{
-			Engine: s.cfg.TTS.DefaultEngine,
-			Voice:  s.cfg.TTS.DefaultVoice,
-			Rate:   s.cfg.TTS.DefaultRate,
-		},
+		TTS: library.BookTTS{Engine: engineID, Voice: voice, Rate: rate},
 	})
 	if errors.Is(err, library.ErrBookExists) {
 		writeErr(w, http.StatusConflict, "已经有一本同名的书："+author+"/"+title)

@@ -523,7 +523,7 @@ $("#theme-btn").onclick = () => {
   renderThemePanel();
 };
 
-$("#import-btn").onclick = () => { $("#import").hidden = false; };
+$("#import-btn").onclick = () => { $("#import").hidden = false; loadEngines(); };
 $("#imp-cancel").onclick = () => { $("#import").hidden = true; };
 $("#import").onsubmit = async (e) => {
   e.preventDefault();
@@ -531,6 +531,9 @@ $("#import").onsubmit = async (e) => {
   const file = $("#imp-file").files[0];
   if (!file) { $("#imp-msg").textContent = "先选一个 PDF"; return; }
   fd.append("file", file);
+  fd.append("engine", $("#imp-engine").value);
+  fd.append("voice", $("#imp-voice").value);
+  fd.append("rate", $("#imp-rate").value);
   fd.append("author", $("#imp-author").value);
   fd.append("title", $("#imp-title").value);
   $("#imp-msg").textContent = "上传中…";
@@ -593,3 +596,43 @@ loadLibrary().then(() => {
   }
 });
 requestAnimationFrame(tick);
+
+// 导入表单：配音引擎 / 音色 / 语速
+let enginesLoaded = false;
+async function loadEngines() {
+  if (enginesLoaded) return;
+  try {
+    const d = await (await fetch("/api/engines")).json();
+    const sel = $("#imp-engine");
+    sel.innerHTML = "";
+    for (const e of d.engines) {
+      const o = document.createElement("option");
+      o.value = e.id;
+      o.textContent = e.label || e.id;
+      sel.appendChild(o);
+    }
+    if (d.default && d.default.engine) sel.value = d.default.engine;
+    if (d.default && d.default.rate) $("#imp-rate").value = d.default.rate;
+    fillVoices(d);
+    enginesLoaded = true;
+  } catch (e) { /* 拿不到就按服务端默认 */ }
+}
+function fillVoices(d) {
+  const engId = $("#imp-engine").value;
+  const eng = (d.engines || []).find((e) => e.id === engId);
+  const sel = $("#imp-voice");
+  sel.innerHTML = "";
+  const vs = (eng && eng.voices && eng.voices.length) ? eng.voices : [""];
+  for (const v of vs) {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = v || "默认音色";
+    sel.appendChild(o);
+  }
+  if (d.default && d.default.voice && vs.includes(d.default.voice)) sel.value = d.default.voice;
+}
+let engineData = null;
+$("#imp-engine").onchange = () => { if (engineData) fillVoices(engineData); };
+document.addEventListener("DOMContentLoaded", () => {
+  fetch("/api/engines").then((r) => r.json()).then((d) => { engineData = d; }).catch(() => {});
+});
