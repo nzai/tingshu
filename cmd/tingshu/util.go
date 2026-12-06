@@ -79,3 +79,6 @@ func newDeps(cfg *config.Config, node func(phase string, ch, total, sub, subTota
 
 // storeLoad 是 store.Load 的薄别名，供 cmd 层少写一个 import。
 func storeLoad(path string, v any) bool { return store.Load(path, v) }
+
+// storeSave 让 cmd 层不必再 import store。
+func storeSave(path string, v any) error { return store.Save(path, v) }

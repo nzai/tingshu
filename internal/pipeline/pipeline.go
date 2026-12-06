@@ -116,6 +116,12 @@ func ensureChapters(ctx context.Context, deps Deps, bookDir string, opts Options
 		return nil, err
 	}
 	if len(list) > 0 && !missingChapter(list, opts.OnlyChapter) {
+		// 目录解析修好之前登记的书，章节标题是空的：补一次就够，之后走快路径。
+		if needTitles(list) {
+			if filled, err := backfillTitles(ctx, deps, bookDir, list); err == nil {
+				list = filled
+			}
+		}
 		return list, nil
 	}
 
@@ -476,3 +482,47 @@ func hashString(s string) string {
 
 // 让 llm.Client 明确满足依赖（编译期断言）。
 var _ LLM = (*llm.Client)(nil)
+
+// needTitles 判断是否还有章节缺标题。
+func needTitles(list []library.ChapterMeta) bool {
+	for _, c := range list {
+		if strings.TrimSpace(c.Title) == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// backfillTitles 重新解析目录，把标题写回已有章节（不动页码、不动音频）。
+func backfillTitles(ctx context.Context, deps Deps, bookDir string, list []library.ChapterMeta) ([]library.ChapterMeta, error) {
+	pdfPath := filepath.Join(bookDir, "source.pdf")
+	total, err := deps.PDF.PageCount(ctx, pdfPath)
+	if err != nil {
+		return list, err
+	}
+	pages, err := deps.PDF.Pages(ctx, pdfPath, 1, total)
+	if err != nil {
+		return list, err
+	}
+	ranges, ok := DetectChapters(pages)
+	if !ok {
+		return list, fmt.Errorf("仍然认不出目录")
+	}
+	byNum := make(map[int]string, len(ranges))
+	for _, r := range ranges {
+		if strings.TrimSpace(r.TitleEN) != "" {
+			byNum[r.Num] = r.TitleEN
+		}
+	}
+	for i := range list {
+		if strings.TrimSpace(list[i].Title) != "" {
+			continue
+		}
+		if t, ok := byNum[list[i].Num]; ok {
+			list[i].Title = t
+			metaPath := filepath.Join(bookDir, "chapters", library.ChapterDirName(list[i].Num), "meta.json")
+			_ = store.Save(metaPath, list[i])
+		}
+	}
+	return list, nil
+}

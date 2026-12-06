@@ -34,6 +34,7 @@ func main() {
 		newRebuildCmd(&cfgPath),
 		newVerifyCmd(&cfgPath),
 		newAlignASRCmd(&cfgPath),
+		newTOCCmd(&cfgPath),
 	)
 
 	if err := root.Execute(); err != nil {
