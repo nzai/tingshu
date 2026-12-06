@@ -127,13 +127,22 @@ async function loadLibrary() {
         bd.open = a.books.length === 1;
         bd.innerHTML = `<summary>${esc(b.title)}${b.broken ? "（数据损坏）" : ""}</summary>`;
         for (const ch of b.chapters) {
+          const row = document.createElement("div");
+          row.className = "ch-row";
           const btn = document.createElement("button");
           btn.className = "ch" + (ch.ready ? "" : " pending");
           btn.dataset.book = b.id;
           btn.dataset.num = ch.num;
           btn.innerHTML = `${ch.num}. ${esc(ch.title)}<span class="dur">${ch.seconds ? fmt(ch.seconds) : ""}</span>`;
           btn.onclick = () => (ch.ready ? openChapter(b.id, ch.num, btn) : startBuild(b.id, ch.num, btn));
-          bd.appendChild(btn);
+          const re = document.createElement("button");
+          re.className = "ch-regen";
+          re.title = "用别的配音重生这一章";
+          re.textContent = "↻";
+          re.onclick = (e) => { e.stopPropagation(); openRegen(b.id, ch.num, btn); };
+          row.appendChild(btn);
+          row.appendChild(re);
+          bd.appendChild(row);
         }
         ad.appendChild(bd);
       }
@@ -142,6 +151,27 @@ async function loadLibrary() {
   } catch (e) {
     tree.innerHTML = `<p class="hint">扫描失败：${esc(e)}</p>`;
   }
+}
+
+// 轮询一个任务直到完成（重生流程用；不自动打开章节）
+async function watchJob(jobId, btn, num) {
+  const poll = async () => {
+    const st = await (await fetch(`/api/job?id=${jobId}`)).json();
+    if (!st.done) {
+      btn.innerHTML = `${num}. ${st.phase}`;
+      setTimeout(poll, 2000);
+      return;
+    }
+    if (st.err) {
+      btn.innerHTML = `${num}. 重生失败`;
+      btn.title = st.err;
+      return;
+    }
+    await loadLibrary();
+    showCover(`第 ${num} 章已重生`, "点一下就能听");
+    setTimeout(hideCover, 1400);
+  };
+  setTimeout(poll, 1500);
 }
 
 // 没选章节时的欢迎页：用法提示 + 书库统计
@@ -636,3 +666,61 @@ $("#imp-engine").onchange = () => { if (engineData) fillVoices(engineData); };
 document.addEventListener("DOMContentLoaded", () => {
   fetch("/api/engines").then((r) => r.json()).then((d) => { engineData = d; }).catch(() => {});
 });
+
+// 「用别的配音重生这一章」
+let regenCtx = null;
+async function openRegen(book, num, btn) {
+  if (!engineData) {
+    try { engineData = await (await fetch("/api/engines")).json(); } catch (e) { engineData = { engines: [] }; }
+  }
+  regenCtx = { book, num, btn };
+  const m = $("#regen-modal");
+  const sel = $("#regen-engine");
+  sel.innerHTML = "";
+  for (const e of (engineData.engines || [])) {
+    const o = document.createElement("option");
+    o.value = e.id;
+    o.textContent = e.label || e.id;
+    sel.appendChild(o);
+  }
+  if (engineData.default && engineData.default.engine) sel.value = engineData.default.engine;
+  if (engineData.default && engineData.default.rate) $("#regen-rate").value = engineData.default.rate;
+  fillRegenVoices();
+  $("#regen-title").textContent = `第 ${num} 章 · 换个声音重生`;
+  m.hidden = false;
+}
+function fillRegenVoices() {
+  const engId = $("#regen-engine").value;
+  const eng = ((engineData && engineData.engines) || []).find((e) => e.id === engId);
+  const sel = $("#regen-voice");
+  sel.innerHTML = "";
+  const vs = (eng && eng.voices && eng.voices.length) ? eng.voices : [""];
+  for (const v of vs) {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = v || "默认音色";
+    sel.appendChild(o);
+  }
+}
+$("#regen-engine").onchange = fillRegenVoices;
+$("#regen-cancel").onclick = () => { $("#regen-modal").hidden = true; };
+$("#regen-go").onclick = async () => {
+  if (!regenCtx) return;
+  const { book, num, btn } = regenCtx;
+  $("#regen-modal").hidden = true;
+  btn.innerHTML = `${num}. 排队中…`;
+  btn.classList.add("pending");
+  const res = await fetch("/api/regen", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      book, n: num,
+      engine: $("#regen-engine").value,
+      voice: $("#regen-voice").value,
+      rate: $("#regen-rate").value,
+    }),
+  });
+  const job = await res.json();
+  if (!res.ok) { $("#imp-msg").textContent = job.error || "重生失败"; return; }
+  await watchJob(job.id, btn, num);
+};

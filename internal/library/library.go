@@ -35,6 +35,10 @@ type ChapterMeta struct {
 	DurationSeconds float64 `json:"duration_seconds"`
 	Sync            string  `json:"sync"`
 	CueSource       string  `json:"cue_source"`
+	// 章节级的配音覆盖：留空则沿用这本书的默认配音
+	Engine string `json:"engine,omitempty"`
+	Voice  string `json:"voice,omitempty"`
+	Rate   string `json:"rate,omitempty"`
 }
 
 // Chapter 是树里的一片叶子。

@@ -231,7 +231,8 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 	text := pdf.JoinParagraphs(sourceParas)
 
 	// 章节级短路：同样的原文 + 同样的声音已经成功跑过，就不重做。
-	chapterKey := hashString(text + "|" + meta.TTS.Voice + "|" + meta.TTS.Rate)
+	ttsCfg := effectiveTTS(meta, ch)
+	chapterKey := hashString(text + "|" + ttsCfg.Engine + "|" + ttsCfg.Voice + "|" + ttsCfg.Rate)
 	if opts.From == "" && done.has("chapter", chapterKey) {
 		return nil
 	}
@@ -311,7 +312,7 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 
 	// 4) 合成
 	report("synthesizing", ch.Num, 0, 0)
-	ttsKey := hashString(body + "|" + meta.TTS.Voice + "|" + meta.TTS.Rate)
+	ttsKey := hashString(body + "|" + ttsCfg.Engine + "|" + ttsCfg.Voice + "|" + ttsCfg.Rate)
 	audioPath := filepath.Join(chDir, "audio.mp3")
 	cuesPath := filepath.Join(chDir, "cues.json")
 	var out SynthOutput
@@ -325,12 +326,12 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 		}
 	} else {
 		eng := deps.TTS
-		if e, ok := deps.Engines[meta.TTS.Engine]; ok && meta.TTS.Engine != "" {
+		if e, ok := deps.Engines[ttsCfg.Engine]; ok && ttsCfg.Engine != "" {
 			eng = e
 		}
 		out, err = Synthesize(ctx, eng, SynthInput{
-			Text: body, Voice: meta.TTS.Voice, Rate: meta.TTS.Rate, WorkDir: chDir,
-			Speed: ParseRate(meta.TTS.Rate),
+			Text: body, Voice: ttsCfg.Voice, Rate: ttsCfg.Rate, WorkDir: chDir,
+			Speed: ParseRate(ttsCfg.Rate),
 			Pronounce: loadPronounce(bookDir),
 			OutMP3:     audioPath,
 			Workers:    deps.Workers,
@@ -525,4 +526,19 @@ func backfillTitles(ctx context.Context, deps Deps, bookDir string, list []libra
 		}
 	}
 	return list, nil
+}
+
+// effectiveTTS 取这一章实际使用的配音：章节覆盖 > 书的默认。
+func effectiveTTS(meta *library.BookJSON, ch library.ChapterMeta) library.BookTTS {
+	out := meta.TTS
+	if ch.Engine != "" {
+		out.Engine = ch.Engine
+	}
+	if ch.Voice != "" {
+		out.Voice = ch.Voice
+	}
+	if ch.Rate != "" {
+		out.Rate = ch.Rate
+	}
+	return out
 }

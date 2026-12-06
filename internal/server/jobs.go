@@ -18,6 +18,7 @@ type Job struct {
 	ID      string    `json:"id"`
 	Book    string    `json:"book"`
 	Chapter int       `json:"chapter"`
+	From    string    `json:"from,omitempty"`
 	Phase   string    `json:"phase"`
 	Done    bool      `json:"done"`
 	Err     string    `json:"err,omitempty"`
@@ -90,10 +91,10 @@ func (j *Jobs) worker() {
 }
 
 // Start 入队一章的生成任务。
-func (j *Jobs) Start(book string, chapter int) *Job {
+func (j *Jobs) Start(book string, chapter int, from string) *Job {
 	buf := make([]byte, 6)
 	_, _ = rand.Read(buf)
-	job := &Job{ID: hex.EncodeToString(buf), Book: book, Chapter: chapter, Phase: "queued", Updated: time.Now()}
+	job := &Job{ID: hex.EncodeToString(buf), Book: book, Chapter: chapter, From: from, Phase: "queued", Updated: time.Now()}
 	j.mu.Lock()
 	j.m[job.ID] = job
 	j.persist(job)

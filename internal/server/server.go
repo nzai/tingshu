@@ -52,7 +52,7 @@ func (s *Server) runBuild(ctx context.Context, job *Job) {
 		}
 		s.jobs.Update(job, phase)
 	}
-	err := pipeline.Build(ctx, deps, bookDir, pipeline.Options{OnlyChapter: job.Chapter})
+	err := pipeline.Build(ctx, deps, bookDir, pipeline.Options{OnlyChapter: job.Chapter, From: job.From})
 	s.jobs.Finish(job, err)
 }
 
@@ -69,6 +69,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/engines", s.handleEngines)
 	mux.HandleFunc("/api/books", s.handleUpload)
 	mux.HandleFunc("/api/build", s.handleBuild)
+	mux.HandleFunc("/api/regen", s.handleRegen)
 	mux.HandleFunc("/api/job", s.handleJob)
 
 	return s.withAccessLog(s.withAuth(mux))

@@ -72,6 +72,25 @@
     <button id="reload" class="tb" title="重新加载页面（装成应用后浏览器没有刷新键）">⟳ 刷新</button>
   </header>
 
+  <div id="regen-modal" hidden>
+    <div class="modal">
+      <h3 id="regen-title">换个声音重生</h3>
+      <p class="hint">原文不重做，只重配这一章的音。</p>
+      <label>配音 <select id="regen-engine"></select></label>
+      <label>音色 <select id="regen-voice"></select></label>
+      <label>语速 <select id="regen-rate">
+        <option value="+8%">+8%</option>
+        <option value="+0%">0%</option>
+        <option value="-5%">−5%</option>
+        <option value="-10%">−10%</option>
+      </select></label>
+      <div class="row">
+        <button id="regen-go" type="button">开始重生</button>
+        <button id="regen-cancel" type="button">取消</button>
+      </div>
+    </div>
+  </div>
+
   <div id="cover" hidden>
     <div class="spinner" aria-hidden="true"></div>
     <p id="cover-text">正在准备这一章…</p>

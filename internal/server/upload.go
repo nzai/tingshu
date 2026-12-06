@@ -107,7 +107,7 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "章号不对")
 		return
 	}
-	job := s.jobs.Start(book, n)
+	job := s.jobs.Start(book, n, "")
 	writeJSONReply(w, job)
 }
 
