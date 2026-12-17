@@ -232,7 +232,9 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 
 	// 章节级短路：同样的原文 + 同样的声音已经成功跑过，就不重做。
 	ttsCfg := effectiveTTS(meta, ch)
-	chapterKey := hashString(text + "|" + ttsCfg.Engine + "|" + ttsCfg.Voice + "|" + ttsCfg.Rate)
+	// 缓存键沿用旧格式（只含 voice|rate），否则已生成的书会全部失效重做。
+	// 引擎由书/章节的配置决定，voice 已经能区分（edge 是 zh-CN-…，克隆是 clone）。
+	chapterKey := hashString(text + "|" + ttsCfg.Voice + "|" + ttsCfg.Rate)
 	if opts.From == "" && done.has("chapter", chapterKey) {
 		return nil
 	}
@@ -312,7 +314,7 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 
 	// 4) 合成
 	report("synthesizing", ch.Num, 0, 0)
-	ttsKey := hashString(body + "|" + ttsCfg.Engine + "|" + ttsCfg.Voice + "|" + ttsCfg.Rate)
+	ttsKey := hashString(body + "|" + ttsCfg.Voice + "|" + ttsCfg.Rate)
 	audioPath := filepath.Join(chDir, "audio.mp3")
 	cuesPath := filepath.Join(chDir, "cues.json")
 	var out SynthOutput

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -23,6 +24,16 @@ type Job struct {
 	Done    bool      `json:"done"`
 	Err     string    `json:"err,omitempty"`
 	Updated time.Time `json:"updated"`
+
+	// 进度：整本生成时 Chapter=0，Cur/Total 表示"第几章 / 共几章"。
+	Cur      int       `json:"cur,omitempty"`
+	Total    int       `json:"total,omitempty"`
+	Sub      int       `json:"sub,omitempty"`
+	SubTotal int       `json:"subtotal,omitempty"`
+	Frac     float64   `json:"frac,omitempty"`
+	Started  time.Time `json:"started,omitempty"`
+	ETA      string    `json:"eta,omitempty"`
+	Elapsed  float64   `json:"elapsed,omitempty"`
 }
 
 // Jobs 是单 worker 的串行队列：TTS 并发本身就是瓶颈，
@@ -95,12 +106,73 @@ func (j *Jobs) Start(book string, chapter int, from string) *Job {
 	buf := make([]byte, 6)
 	_, _ = rand.Read(buf)
 	job := &Job{ID: hex.EncodeToString(buf), Book: book, Chapter: chapter, From: from, Phase: "queued", Updated: time.Now()}
+	job.Started = time.Now()
 	j.mu.Lock()
 	j.m[job.ID] = job
 	j.persist(job)
 	j.mu.Unlock()
 	j.ch <- job
 	return job
+}
+
+// Progress 记录流水线当前的阶段与章节位置，并估算整体进度。
+func (j *Jobs) Progress(job *Job, phase string, cur, total, sub, subTotal int) {
+	job.Phase = phase
+	job.Cur, job.Total = cur, total
+	job.Sub, job.SubTotal = sub, subTotal
+	if total > 0 {
+		w := phaseWeight(phase)
+		subFrac := 0.0
+		if subTotal > 0 && phase == "synthesizing" {
+			subFrac = float64(sub) / float64(subTotal)
+		}
+		job.Frac = (float64(cur-1) + w + subFrac*w) / float64(total)
+		if job.Frac > 1 {
+			job.Frac = 1
+		}
+	}
+	j.touch(job)
+}
+
+// phaseWeight 是各阶段在一章里所占的时间比例（按经验估的，用于进度条和 ETA）。
+func phaseWeight(phase string) float64 {
+	switch phase {
+	case "extracting", "source":
+		return 0.03
+	case "describing":
+		return 0.07
+	case "narrating":
+		return 0.12
+	case "aligning":
+		return 0.03
+	case "synthesizing":
+		return 0.75
+	}
+	return 0.05
+}
+
+// fillETA 给查询结果补上已用时间和剩余时间估算。
+func fillETA(job *Job) {
+	if job.Started.IsZero() {
+		return
+	}
+	job.Elapsed = time.Since(job.Started).Seconds()
+	if job.Done || job.Frac < 0.02 {
+		return
+	}
+	rest := job.Elapsed * (1 - job.Frac) / job.Frac
+	job.ETA = humanDuration(rest)
+}
+
+func humanDuration(sec float64) string {
+	if sec < 60 {
+		return "不到 1 分钟"
+	}
+	m := int(sec / 60)
+	if m < 60 {
+		return fmt.Sprintf("约 %d 分钟", m)
+	}
+	return fmt.Sprintf("约 %d 小时 %d 分", m/60, m%60)
 }
 
 // Get 查任务。
@@ -112,6 +184,7 @@ func (j *Jobs) Get(id string) (*Job, bool) {
 		return nil, false
 	}
 	copied := *job
+	fillETA(&copied)
 	return &copied, true
 }
 
@@ -127,6 +200,22 @@ func (j *Jobs) touch(job *Job) {
 func (j *Jobs) Update(job *Job, phase string) {
 	job.Phase = phase
 	j.touch(job)
+}
+
+// Active 列出还没结束的任务（前端用来显示进度与 ETA）。
+func (j *Jobs) Active() []*Job {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var out []*Job
+	for _, job := range j.m {
+		if job.Done {
+			continue
+		}
+		c := *job
+		fillETA(&c)
+		out = append(out, &c)
+	}
+	return out
 }
 
 // Finish 标记任务结束。

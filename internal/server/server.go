@@ -46,11 +46,7 @@ func (s *Server) runBuild(ctx context.Context, job *Job) {
 	}
 	deps := s.deps
 	deps.Node = func(phase string, ch, total, sub, subTotal int) {
-		if subTotal > 0 {
-			s.jobs.Update(job, fmt.Sprintf("%s %d/%d", phase, sub, subTotal))
-			return
-		}
-		s.jobs.Update(job, phase)
+		s.jobs.Progress(job, phase, ch, total, sub, subTotal)
 	}
 	err := pipeline.Build(ctx, deps, bookDir, pipeline.Options{OnlyChapter: job.Chapter, From: job.From})
 	s.jobs.Finish(job, err)
@@ -70,6 +66,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/books", s.handleUpload)
 	mux.HandleFunc("/api/build", s.handleBuild)
 	mux.HandleFunc("/api/regen", s.handleRegen)
+	mux.HandleFunc("/api/buildall", s.handleBuildAll)
+	mux.HandleFunc("/api/jobs", s.handleJobs)
 	mux.HandleFunc("/api/job", s.handleJob)
 
 	return s.withAccessLog(s.withAuth(mux))

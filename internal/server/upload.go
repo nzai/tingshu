@@ -111,6 +111,27 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 	writeJSONReply(w, job)
 }
 
+// handleBuildAll 把整本书排进队列（Chapter=0 表示这本书的所有章）。
+// 已经生成过的章节会命中缓存直接跳过，所以重复点只是补缺。
+func (s *Server) handleBuildAll(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Book string `json:"book"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	book := util.FirstNonEmpty(body.Book, r.FormValue("book"), r.URL.Query().Get("book"))
+	if _, ok := s.resolveBook(book); !ok {
+		writeErr(w, http.StatusNotFound, "没有这本书")
+		return
+	}
+	job := s.jobs.Start(book, 0, "")
+	writeJSONReply(w, job)
+}
+
+// handleJobs 列出正在跑的任务（前端显示进度与剩余时间）。
+func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
+	writeJSONReply(w, map[string]any{"jobs": s.jobs.Active()})
+}
+
 // handleJob 查任务状态，前端 2 秒轮一次。
 func (s *Server) handleJob(w http.ResponseWriter, r *http.Request) {
 	job, ok := s.jobs.Get(r.URL.Query().Get("id"))

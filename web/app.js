@@ -124,8 +124,12 @@ async function loadLibrary() {
       for (const b of a.books) {
         const bd = document.createElement("details");
         bd.className = "book";
+        bd.dataset.book = b.id;
         bd.open = a.books.length === 1;
-        bd.innerHTML = `<summary>${esc(b.title)}${b.broken ? "（数据损坏）" : ""}</summary>`;
+        bd.innerHTML = `<summary><span class="bt">${esc(b.title)}${b.broken ? "（数据损坏）" : ""}</span>`
+          + `<button class="book-run" type="button" title="把这本书没生成的章节一次排进队列">▶ 全书</button></summary>`
+          + `<div class="progress" data-book="${esc(b.id)}" hidden>`
+          + `<div class="bar"><i></i></div><span class="txt"></span></div>`;
         for (const ch of b.chapters) {
           const row = document.createElement("div");
           row.className = "ch-row";
@@ -144,6 +148,10 @@ async function loadLibrary() {
           row.appendChild(re);
           bd.appendChild(row);
         }
+        bd.querySelector(".book-run").onclick = (ev) => {
+          ev.preventDefault(); ev.stopPropagation();
+          runBook(b.id, bd);
+        };
         ad.appendChild(bd);
       }
       tree.appendChild(ad);
@@ -570,9 +578,10 @@ $("#import").onsubmit = async (e) => {
   const res = await fetch("/api/books", { method: "POST", body: fd });
   const body = await res.json();
   if (!res.ok) { $("#imp-msg").textContent = body.error || "导入失败"; return; }
-  $("#imp-msg").textContent = `已导入《${body.title}》，识别 ${body.chapters} 章`;
+  $("#imp-msg").textContent = `已导入《${body.title}》，识别 ${body.chapters} 章，正在排队生成…`;
   $("#import").hidden = true;
   await loadLibrary();
+  if ($("#imp-run").checked) await runBook(body.book, null);
 };
 // 目录抽屉：手机上是一个开关，两种状态下都能点
 $("#open-list").onclick = () => {
@@ -618,6 +627,7 @@ window.addEventListener("beforeunload", savePosition);
 
 applyVolume();
 loadLibrary().then(() => {
+  pollJobs();
   // 刷新页面后回到刚才那一章：位置仍然从 localStorage 恢复，只是不自动出声
   let last = null;
   try { last = JSON.parse(localStorage.getItem("last") || "null"); } catch (e) {}
@@ -724,3 +734,55 @@ $("#regen-go").onclick = async () => {
   if (!res.ok) { $("#imp-msg").textContent = job.error || "重生失败"; return; }
   await watchJob(job.id, btn, num);
 };
+
+// 全书排队生成：把没生成的章节一次性交给服务端队列（已生成的会命中缓存被跳过）
+async function runBook(book, bd) {
+  await fetch("/api/buildall", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ book }),
+  });
+  pollJobsSoon();
+}
+
+const PHASE_LABEL = {
+  extracting: "抽取", describing: "读图表", narrating: "写朗读稿", aligning: "对齐",
+  synthesizing: "配音", packaging: "打包", queued: "排队中", running: "启动中",
+};
+function progressText(j) {
+  const l = PHASE_LABEL[j.phase] || j.phase;
+  let where = "";
+  if (j.total > 0) where = `第 ${j.cur}/${j.total} 章 · `;
+  else if (j.chapter > 0) where = `第 ${j.chapter} 章 · `;
+  let sub = "";
+  if (j.phase === "synthesizing" && j.subtotal > 0) sub = ` ${j.sub}/${j.subtotal} 块`;
+  const eta = j.eta ? ` · 还剩 ${j.eta}` : "";
+  return `${where}${l}${sub}${eta}`;
+}
+
+let activeJobIds = new Set();
+let jobTimer = null;
+function pollJobsSoon() {
+  if (jobTimer) return;
+  jobTimer = setTimeout(() => { jobTimer = null; pollJobs(); }, 600);
+}
+async function pollJobs() {
+  try {
+    const d = await (await fetch("/api/jobs")).json();
+    const jobs = d.jobs || [];
+    const ids = new Set(jobs.map((j) => j.id));
+    // 有任务刚结束 → 刷新书库（时长、ready 状态）
+    let finished = false;
+    for (const id of activeJobIds) if (!ids.has(id)) finished = true;
+    activeJobIds = ids;
+
+    document.querySelectorAll("#tree .progress").forEach((el) => {
+      const j = jobs.find((x) => x.book === el.dataset.book);
+      if (!j) { el.hidden = true; return; }
+      el.hidden = false;
+      el.querySelector(".bar i").style.width = Math.min(100, (j.frac || 0) * 100).toFixed(1) + "%";
+      el.querySelector(".txt").textContent = progressText(j);
+    });
+    if (finished) await loadLibrary();
+    if (jobs.length > 0) pollJobsSoon(); else if (finished) activeJobIds = new Set();
+  } catch (e) { /* 网络抖动，下一轮再试 */ }
+}
