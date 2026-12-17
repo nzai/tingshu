@@ -34,6 +34,8 @@ type Job struct {
 	Started  time.Time `json:"started,omitempty"`
 	ETA      string    `json:"eta,omitempty"`
 	Elapsed  float64   `json:"elapsed,omitempty"`
+
+	Running bool `json:"-"` // 已开工（JSON 不落盘）
 }
 
 // Jobs 是单 worker 的串行队列：TTS 并发本身就是瓶颈，
@@ -94,6 +96,9 @@ func (j *Jobs) persist(job *Job) {
 
 func (j *Jobs) worker() {
 	for job := range j.ch {
+		j.mu.Lock()
+		job.Running = true
+		j.mu.Unlock()
 		job.Phase = "running"
 		j.touch(job)
 		ctx := context.Background()
@@ -173,6 +178,23 @@ func humanDuration(sec float64) string {
 		return fmt.Sprintf("约 %d 分钟", m)
 	}
 	return fmt.Sprintf("约 %d 小时 %d 分", m/60, m%60)
+}
+
+// HasPendingFor 报告队列里是否还有"同一本书、同一章"的待办任务（尚未开工）。
+// 全书任务每章开工前问一次：有的话就跳过这一章，交给那个更晚入队的任务去做，
+// 避免同一章被生成两遍。
+func (j *Jobs) HasPendingFor(book string, chapter int, excludeID string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for id, job := range j.m {
+		if id == excludeID || job.Done || job.Running {
+			continue
+		}
+		if job.Book == book && job.Chapter == chapter {
+			return true
+		}
+	}
+	return false
 }
 
 // Get 查任务。

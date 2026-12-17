@@ -746,7 +746,7 @@ async function runBook(book, bd) {
 
 const PHASE_LABEL = {
   extracting: "抽取", describing: "读图表", narrating: "写朗读稿", aligning: "对齐",
-  synthesizing: "配音", packaging: "打包", queued: "排队中", running: "启动中",
+  synthesizing: "配音", packaging: "打包", queued: "排队中", running: "启动中", skipped: "跳过",
 };
 function progressText(j) {
   const l = PHASE_LABEL[j.phase] || j.phase;

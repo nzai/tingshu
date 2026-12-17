@@ -44,6 +44,8 @@ type Deps struct {
 
 // Options 控制从哪一步开始、只跑哪一章。
 type Options struct {
+	// SkipChapter 非空时，每章开始前问一次：true 就跳过这一章（留给队列里更晚的任务）。
+	SkipChapter func(num int) bool
 	From        string
 	OnlyChapter int
 	PageRange   string
@@ -87,6 +89,10 @@ func Build(ctx context.Context, deps Deps, bookDir string, opts Options) error {
 	var failures []string
 	for _, ch := range chapters {
 		if opts.OnlyChapter > 0 && ch.Num != opts.OnlyChapter {
+			continue
+		}
+		if opts.SkipChapter != nil && opts.SkipChapter(ch.Num) {
+			report("skipped", ch.Num, 0, 0)
 			continue
 		}
 		if err := runChapter(ctx, deps, bookDir, meta, ch, opts, report); err != nil {

@@ -48,7 +48,14 @@ func (s *Server) runBuild(ctx context.Context, job *Job) {
 	deps.Node = func(phase string, ch, total, sub, subTotal int) {
 		s.jobs.Progress(job, phase, ch, total, sub, subTotal)
 	}
-	err := pipeline.Build(ctx, deps, bookDir, pipeline.Options{OnlyChapter: job.Chapter, From: job.From})
+	opts := pipeline.Options{OnlyChapter: job.Chapter, From: job.From}
+	if job.Chapter == 0 {
+		// 整本任务：某章如果已经有更晚入队的单章任务，就跳过，交给那个任务做
+		opts.SkipChapter = func(num int) bool {
+			return s.jobs.HasPendingFor(job.Book, num, job.ID)
+		}
+	}
+	err := pipeline.Build(ctx, deps, bookDir, opts)
 	s.jobs.Finish(job, err)
 }
 
