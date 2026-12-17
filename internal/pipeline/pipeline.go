@@ -230,6 +230,12 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 	}
 	text := pdf.JoinParagraphs(sourceParas)
 
+	// 排队的这段时间里章节 meta 可能被改过（用户点了"重生"换了配音）：
+	// 以盘上的配音覆盖为准，否则旧快照会在收尾时把新配音冲掉。
+	if fresh, ok := loadChapterMeta(chDir); ok {
+		ch.Engine, ch.Voice, ch.Rate = fresh.Engine, fresh.Voice, fresh.Rate
+	}
+
 	// 章节级短路：同样的原文 + 同样的声音已经成功跑过，就不重做。
 	ttsCfg := effectiveTTS(meta, ch)
 	// 缓存键沿用旧格式（只含 voice|rate），否则已生成的书会全部失效重做。
@@ -543,4 +549,13 @@ func effectiveTTS(meta *library.BookJSON, ch library.ChapterMeta) library.BookTT
 		out.Rate = ch.Rate
 	}
 	return out
+}
+
+// loadChapterMeta 重新读一次章节的 meta.json（只看配音覆盖字段的调用方用）。
+func loadChapterMeta(chDir string) (library.ChapterMeta, bool) {
+	var m library.ChapterMeta
+	if !store.Load(filepath.Join(chDir, "meta.json"), &m) {
+		return m, false
+	}
+	return m, true
 }
