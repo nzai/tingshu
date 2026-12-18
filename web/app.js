@@ -177,7 +177,7 @@ async function watchJob(jobId, btn, num) {
   const poll = async () => {
     const st = await (await fetch(`/api/job?id=${jobId}`)).json();
     if (!st.done) {
-      btn.innerHTML = `${num}. ${st.phase}`;
+      btn.innerHTML = `${num}. ${jobShort(st)}`;
       setTimeout(poll, 2000);
       return;
     }
@@ -240,7 +240,7 @@ async function startBuild(book, num, btn) {
   const job = await res.json();
   const poll = async () => {
     const st = await (await fetch(`/api/job?id=${job.id}`)).json();
-    btn.innerHTML = `${num}. ${st.done ? (st.err ? "失败" : "好了，点开听") : st.phase}`;
+    btn.innerHTML = `${num}. ${st.done ? (st.err ? "失败" : "好了，点开听") : jobShort(st)}`;
     if (!st.done) $("#cover-text").textContent = `第 ${num} 章正在生成…`;
     if (st.err) { $("#cover-text").textContent = "生成失败"; $("#cover-hint").textContent = st.err; }
     if (!st.done) { setTimeout(poll, 2000); return; }
@@ -764,11 +764,18 @@ const PHASE_LABEL = {
   extracting: "抽取", describing: "读图表", narrating: "写朗读稿", aligning: "对齐",
   synthesizing: "配音", packaging: "打包", queued: "排队中", running: "启动中", skipped: "跳过",
 };
+// 章节按钮上的短状态：阶段名 + 进度
+function jobShort(st) {
+  const l = PHASE_LABEL[st.phase] || st.phase;
+  if (st.phase === "synthesizing" && st.subtotal > 0) return `${l} ${st.sub}/${st.subtotal}`;
+  if (st.frac > 0) return `${l} ${Math.round(st.frac * 100)}%`;
+  return l;
+}
 function progressText(j) {
   const l = PHASE_LABEL[j.phase] || j.phase;
   let where = "";
-  if (j.total > 0) where = `第 ${j.cur}/${j.total} 章 · `;
-  else if (j.chapter > 0) where = `第 ${j.chapter} 章 · `;
+  if (j.chapter > 0) where = `第 ${j.chapter} 章 · `;
+  else if (j.total > 0) where = `第 ${j.cur}/${j.total} 章 · `;
   let sub = "";
   if (j.phase === "synthesizing" && j.subtotal > 0) sub = ` ${j.sub}/${j.subtotal} 块`;
   const eta = j.eta ? ` · 还剩 ${j.eta}` : "";
@@ -792,11 +799,14 @@ async function pollJobs() {
     activeJobIds = ids;
 
     document.querySelectorAll("#tree .progress").forEach((el) => {
-      const j = jobs.find((x) => x.book === el.dataset.book);
-      if (!j) { el.hidden = true; return; }
+      const mine = jobs.filter((x) => x.book === el.dataset.book);
+      if (!mine.length) { el.hidden = true; return; }
+      // 正在跑的那个优先显示（排队中的可能不止一个，顺序随机会导致进度跳变）
+      const j = mine.find((x) => x.phase !== "queued") || mine[0];
       el.hidden = false;
       el.querySelector(".bar i").style.width = Math.min(100, (j.frac || 0) * 100).toFixed(1) + "%";
-      el.querySelector(".txt").textContent = progressText(j);
+      const more = mine.length > 1 ? `（另有 ${mine.length - 1} 个排队）` : "";
+      el.querySelector(".txt").textContent = progressText(j) + more;
     });
     if (finished) await loadLibrary();
     if (jobs.length > 0) pollJobsSoon(); else if (finished) activeJobIds = new Set();

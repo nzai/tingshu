@@ -125,16 +125,20 @@ func (j *Jobs) Progress(job *Job, phase string, cur, total, sub, subTotal int) {
 	job.Phase = phase
 	job.Cur, job.Total = cur, total
 	job.Sub, job.SubTotal = sub, subTotal
-	if total > 0 {
-		w := phaseWeight(phase)
-		subFrac := 0.0
-		if subTotal > 0 && phase == "synthesizing" {
-			subFrac = float64(sub) / float64(subTotal)
-		}
+	w := phaseWeight(phase)
+	subFrac := 0.0
+	if subTotal > 0 && phase == "synthesizing" {
+		subFrac = float64(sub) / float64(subTotal)
+	}
+	switch {
+	case job.Chapter > 0:
+		// 单章任务：进度就是这一章内部的完成度（0~1）
+		job.Frac = w + subFrac*w
+	case total > 0:
 		job.Frac = (float64(cur-1) + w + subFrac*w) / float64(total)
-		if job.Frac > 1 {
-			job.Frac = 1
-		}
+	}
+	if job.Frac > 1 {
+		job.Frac = 1
 	}
 	j.touch(job)
 }
@@ -178,6 +182,31 @@ func humanDuration(sec float64) string {
 		return fmt.Sprintf("约 %d 分钟", m)
 	}
 	return fmt.Sprintf("约 %d 小时 %d 分", m/60, m%60)
+}
+
+// UnfinishedFor 返回这本书/这一章还没结束的任务（没有则 nil）。
+// 用来防止同一章被重复点“重生”排进多个任务。
+func (j *Jobs) UnfinishedFor(book string, chapter int) *Job {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, job := range j.m {
+		if job.Done || job.Book != book || job.Chapter != chapter {
+			continue
+		}
+		c := *job
+		return &c
+	}
+	return nil
+}
+
+// ForceTTSStep 把还没开工的任务升级为"从配音步骤重跑"（重生请求用）。
+func (j *Jobs) ForceTTSStep(id string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if job, ok := j.m[id]; ok && !job.Running {
+		job.From = "tts"
+		j.persist(job)
+	}
 }
 
 // HasUnfinishedFor 报告这本书是否还有没结束的任务（排队中或正在跑）。

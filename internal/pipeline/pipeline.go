@@ -346,6 +346,9 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 		out, err = Synthesize(ctx, eng, SynthInput{
 			Text: body, Voice: ttsCfg.Voice, Rate: ttsCfg.Rate, WorkDir: chDir,
 			Speed: ParseRate(ttsCfg.Rate),
+			OnChunk: func(done, total int) {
+				report("synthesizing", ch.Num, done, total)
+			},
 			Pronounce: loadPronounce(bookDir),
 			OutMP3:     audioPath,
 			Workers:    deps.Workers,

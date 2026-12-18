@@ -35,6 +35,8 @@ type SynthInput struct {
 	FFprobe    string
 	// Speed 是语速倍率（0.95 = 慢 5%）。引擎不支持时由拼接后的 atempo 实现。
 	Speed float64
+	// OnChunk 每合成完一块回调一次，用来显示配音进度。
+	OnChunk func(done, total int)
 }
 
 // SynthOutput 是合成结果。
@@ -173,6 +175,7 @@ func Synthesize(ctx context.Context, eng tts.Engine, in SynthInput) (SynthOutput
 	var wg sync.WaitGroup
 	var firstErr error
 	var mu sync.Mutex
+	doneChunks := 0
 
 	for i, chunk := range chunks {
 		wg.Add(1)
@@ -213,6 +216,12 @@ func Synthesize(ctx context.Context, eng tts.Engine, in SynthInput) (SynthOutput
 				return
 			}
 			results[i] = chunkResult{index: i, dur: dur, events: res.Events, text: chunk, wav: wav}
+			mu.Lock()
+			doneChunks++
+			if in.OnChunk != nil {
+				in.OnChunk(doneChunks, len(chunks))
+			}
+			mu.Unlock()
 			if os.Getenv("TINGSHU_DEBUG_TTS") != "" {
 				cps := float64(len([]rune(chunk))) / dur
 				fmt.Fprintf(os.Stderr, "[tts] chunk %02d  %3d字  %6.1fs  %4.1f 字/秒\n", i, len([]rune(chunk)), dur, cps)

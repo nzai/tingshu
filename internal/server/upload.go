@@ -107,6 +107,10 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "章号不对")
 		return
 	}
+	if existing := s.jobs.UnfinishedFor(book, n); existing != nil {
+		writeJSONReply(w, existing) // 已经在排队/生成：不重复建任务
+		return
+	}
 	job := s.jobs.Start(book, n, "")
 	writeJSONReply(w, job)
 }
@@ -121,6 +125,10 @@ func (s *Server) handleBuildAll(w http.ResponseWriter, r *http.Request) {
 	book := util.FirstNonEmpty(body.Book, r.FormValue("book"), r.URL.Query().Get("book"))
 	if _, ok := s.resolveBook(book); !ok {
 		writeErr(w, http.StatusNotFound, "没有这本书")
+		return
+	}
+	if existing := s.jobs.UnfinishedFor(book, 0); existing != nil {
+		writeJSONReply(w, existing) // 全书任务已经在跑：不重复建任务
 		return
 	}
 	job := s.jobs.Start(book, 0, "")

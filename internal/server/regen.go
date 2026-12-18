@@ -56,6 +56,12 @@ func (s *Server) handleRegen(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if existing := s.jobs.UnfinishedFor(book, n); existing != nil {
+		// 这一章已经在排队或正在生成：不重复建任务；若是排队中的，升级为强制重合成
+		s.jobs.ForceTTSStep(existing.ID)
+		writeJSONReply(w, existing)
+		return
+	}
 	job := s.jobs.Start(book, n, "tts")
 	writeJSONReply(w, job)
 }
