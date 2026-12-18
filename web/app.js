@@ -709,6 +709,7 @@ async function openRegen(book, num, btn) {
   if (ch) {
     if (ch.engine) want.engine = ch.engine;
     if (ch.voice) want.voice = ch.voice;
+    if (ch.rate) $("#regen-rate").value = ch.rate;
   }
   fillVoiceSelect($("#regen-voice"), d, want.engine, want.voice);
   $("#regen-title").textContent = `第 ${num} 章 · 选择音色重新生成`;
