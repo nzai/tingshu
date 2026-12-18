@@ -129,7 +129,8 @@ async function loadLibrary() {
         bd.dataset.book = b.id;
         bd.open = a.books.length === 1;
         bd.innerHTML = `<summary><span class="bt">${esc(b.title)}${b.broken ? "（数据损坏）" : ""}</span>`
-          + `<button class="book-run" type="button" title="把这本书没生成的章节一次排进队列">▶ 全书</button></summary>`
+          + `<button class="book-run" type="button" title="把这本书没生成的章节一次排进队列">▶ 全书</button>`
+          + `<button class="book-del" type="button" title="删除这本书（PDF、音频与生成结果）">删除</button></summary>`
           + `<div class="progress" data-book="${esc(b.id)}" hidden>`
           + `<div class="bar"><i></i></div><span class="txt"></span></div>`;
         for (const ch of b.chapters) {
@@ -143,7 +144,7 @@ async function loadLibrary() {
           btn.onclick = () => (ch.ready ? openChapter(b.id, ch.num, btn) : startBuild(b.id, ch.num, btn));
           const re = document.createElement("button");
           re.className = "ch-regen";
-          re.title = "用别的配音重生这一章";
+          re.title = "重新生成（可选音色）";
           re.textContent = "↻";
           re.onclick = (e) => { e.stopPropagation(); openRegen(b.id, ch.num, btn); };
           row.appendChild(btn);
@@ -153,6 +154,14 @@ async function loadLibrary() {
         bd.querySelector(".book-run").onclick = (ev) => {
           ev.preventDefault(); ev.stopPropagation();
           runBook(b.id, bd);
+        };
+        bd.querySelector(".book-del").onclick = async (ev) => {
+          ev.preventDefault(); ev.stopPropagation();
+          if (!confirm(`删除《${b.title}》？\n会删掉 PDF、音频和所有生成结果，无法恢复。`)) return;
+          const res = await fetch("/api/book?book=" + encodeURIComponent(b.id), { method: "DELETE" });
+          const out = await res.json();
+          if (!res.ok) { alert(out.error || "删除失败"); return; }
+          await loadLibrary();
         };
         ad.appendChild(bd);
       }

@@ -180,6 +180,34 @@ func humanDuration(sec float64) string {
 	return fmt.Sprintf("约 %d 小时 %d 分", m/60, m%60)
 }
 
+// HasUnfinishedFor 报告这本书是否还有没结束的任务（排队中或正在跑）。
+// 删除书之前要问一次：边生成边删目录会留下半截文件。
+func (j *Jobs) HasUnfinishedFor(book string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, job := range j.m {
+		if !job.Done && job.Book == book {
+			return true
+		}
+	}
+	return false
+}
+
+// Forget 清掉这本书的任务记录（内存 + jobs.json），删书后不留悬空记录。
+func (j *Jobs) Forget(book string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for id, job := range j.m {
+		if job.Book != book {
+			continue
+		}
+		if j.state != "" {
+			_ = os.Remove(filepath.Join(j.state, id+".json"))
+		}
+		delete(j.m, id)
+	}
+}
+
 // HasPendingFor 报告队列里是否还有"同一本书、同一章"的待办任务（尚未开工）。
 // 全书任务每章开工前问一次：有的话就跳过这一章，交给那个更晚入队的任务去做，
 // 避免同一章被生成两遍。

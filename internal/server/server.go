@@ -70,6 +70,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/audio", s.handleAudio)
 	mux.HandleFunc("/api/fig", s.handleFigure)
 	mux.HandleFunc("/api/engines", s.handleEngines)
+	mux.HandleFunc("/api/book", s.handleDeleteBook)
 	mux.HandleFunc("/api/books", s.handleUpload)
 	mux.HandleFunc("/api/build", s.handleBuild)
 	mux.HandleFunc("/api/regen", s.handleRegen)

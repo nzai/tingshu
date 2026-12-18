@@ -269,3 +269,7 @@ body{
 .progress .bar{height:4px; border-radius:2px; background:var(--line); overflow:hidden}
 .progress .bar i{display:block; height:100%; width:0; background:var(--accent); transition:width .4s}
 .progress .txt{font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums}
+
+.book-del{margin-left:4px; font-size:11px; padding:2px 7px; border:1px solid var(--line);
+  border-radius:6px; background:none; color:var(--dim); cursor:pointer}
+.book-del:hover{color:#c0392b; border-color:#c0392b}
