@@ -101,6 +101,7 @@ window.addEventListener("unhandledrejection", (e) => {
   if (tree) tree.innerHTML = `<p class="hint">请求失败：${e.reason && e.reason.message ? e.reason.message : e.reason}</p>`;
 });
 
+let lastLib = null;
 async function loadLibrary() {
   const tree = $("#tree");
   try {
@@ -111,6 +112,7 @@ async function loadLibrary() {
       return;
     }
     const lib = await res.json();
+    lastLib = lib;
     if (!lib.authors || !lib.authors.length) {
       tree.innerHTML = `<p class="hint">书库是空的。用「＋ 导入」传一本 PDF。</p>`;
       return;
@@ -569,8 +571,9 @@ $("#import").onsubmit = async (e) => {
   const file = $("#imp-file").files[0];
   if (!file) { $("#imp-msg").textContent = "先选一个 PDF"; return; }
   fd.append("file", file);
-  fd.append("engine", $("#imp-engine").value);
-  fd.append("voice", $("#imp-voice").value);
+  const iv = pickedVoice($("#imp-voice"));
+  fd.append("engine", iv.engine);
+  fd.append("voice", iv.voice);
   fd.append("rate", $("#imp-rate").value);
   fd.append("author", $("#imp-author").value);
   fd.append("title", $("#imp-title").value);
@@ -637,86 +640,92 @@ loadLibrary().then(() => {
 });
 requestAnimationFrame(tick);
 
-// 导入表单：配音引擎 / 音色 / 语速
-let enginesLoaded = false;
-async function loadEngines() {
-  if (enginesLoaded) return;
+// 音色列表（引擎 + 音色摊平）：option 的 value 是 "engine|voice"
+let engineData = null;
+async function fetchEngines() {
+  if (engineData) return engineData;
   try {
-    const d = await (await fetch("/api/engines")).json();
-    const sel = $("#imp-engine");
-    sel.innerHTML = "";
-    for (const e of d.engines) {
-      const o = document.createElement("option");
-      o.value = e.id;
-      o.textContent = e.label || e.id;
-      sel.appendChild(o);
-    }
-    if (d.default && d.default.engine) sel.value = d.default.engine;
-    if (d.default && d.default.rate) $("#imp-rate").value = d.default.rate;
-    fillVoices(d);
-    enginesLoaded = true;
-  } catch (e) { /* 拿不到就按服务端默认 */ }
+    engineData = await (await fetch("/api/engines")).json();
+  } catch (e) {
+    engineData = { engines: [], voices: [], default: {} };
+  }
+  return engineData;
 }
-function fillVoices(d) {
-  const engId = $("#imp-engine").value;
-  const eng = (d.engines || []).find((e) => e.id === engId);
-  const sel = $("#imp-voice");
+function voiceList(d) {
+  if (d.voices && d.voices.length) return d.voices;
+  const out = [];
+  for (const e of d.engines || []) {
+    for (const v of e.voices || []) {
+      const id = typeof v === "string" ? v : v.id;
+      const label = typeof v === "string" ? v : (v.label || v.id);
+      out.push({ engine: e.id, voice: id, label });
+    }
+  }
+  return out;
+}
+function fillVoiceSelect(sel, d, wantEngine, wantVoice) {
   sel.innerHTML = "";
-  const vs = (eng && eng.voices && eng.voices.length) ? eng.voices : [""];
-  for (const v of vs) {
+  for (const v of voiceList(d)) {
     const o = document.createElement("option");
-    o.value = v;
-    o.textContent = v || "默认音色";
+    o.value = v.engine + "|" + v.voice;
+    o.dataset.engine = v.engine;
+    o.dataset.voice = v.voice;
+    o.textContent = v.label || v.voice;
     sel.appendChild(o);
   }
-  if (d.default && d.default.voice && vs.includes(d.default.voice)) sel.value = d.default.voice;
+  const pick = (engine, voice) => {
+    const key = engine + "|" + (voice || "");
+    if ([...sel.options].some((o) => o.value === key)) { sel.value = key; return true; }
+    return false;
+  };
+  if (wantEngine) pick(wantEngine, wantVoice);
+  else if (d.default && d.default.engine) pick(d.default.engine, d.default.voice);
 }
-let engineData = null;
-$("#imp-engine").onchange = () => { if (engineData) fillVoices(engineData); };
-document.addEventListener("DOMContentLoaded", () => {
-  fetch("/api/engines").then((r) => r.json()).then((d) => { engineData = d; }).catch(() => {});
-});
+function pickedVoice(sel) {
+  const o = sel.selectedOptions[0];
+  if (!o) return { engine: "", voice: "" };
+  return { engine: o.dataset.engine || "", voice: o.dataset.voice || "" };
+}
+async function loadEngines() {
+  const d = await fetchEngines();
+  fillVoiceSelect($("#imp-voice"), d);
+  if (d.default && d.default.rate) $("#imp-rate").value = d.default.rate;
+}
 
 // 「用别的配音重生这一章」
 let regenCtx = null;
 async function openRegen(book, num, btn) {
-  if (!engineData) {
-    try { engineData = await (await fetch("/api/engines")).json(); } catch (e) { engineData = { engines: [] }; }
-  }
+  const d = await fetchEngines();
   regenCtx = { book, num, btn };
-  const m = $("#regen-modal");
-  const sel = $("#regen-engine");
-  sel.innerHTML = "";
-  for (const e of (engineData.engines || [])) {
-    const o = document.createElement("option");
-    o.value = e.id;
-    o.textContent = e.label || e.id;
-    sel.appendChild(o);
+  // 预选这一章当前生效的配音：章节覆盖 > 书的默认 > 全局默认
+  let want = { engine: "", voice: "" };
+  const b = findBook(book);
+  if (b && b.tts) {
+    want.engine = b.tts.engine || "";
+    want.voice = b.tts.voice || "";
+    if (b.tts.rate) $("#regen-rate").value = b.tts.rate;
   }
-  if (engineData.default && engineData.default.engine) sel.value = engineData.default.engine;
-  if (engineData.default && engineData.default.rate) $("#regen-rate").value = engineData.default.rate;
-  fillRegenVoices();
-  $("#regen-title").textContent = `第 ${num} 章 · 换个声音重生`;
-  m.hidden = false;
-}
-function fillRegenVoices() {
-  const engId = $("#regen-engine").value;
-  const eng = ((engineData && engineData.engines) || []).find((e) => e.id === engId);
-  const sel = $("#regen-voice");
-  sel.innerHTML = "";
-  const vs = (eng && eng.voices && eng.voices.length) ? eng.voices : [""];
-  for (const v of vs) {
-    const o = document.createElement("option");
-    o.value = v;
-    o.textContent = v || "默认音色";
-    sel.appendChild(o);
+  const ch = b && (b.chapters || []).find((c) => c.num === num);
+  if (ch) {
+    if (ch.engine) want.engine = ch.engine;
+    if (ch.voice) want.voice = ch.voice;
   }
+  fillVoiceSelect($("#regen-voice"), d, want.engine, want.voice);
+  $("#regen-title").textContent = `第 ${num} 章 · 选择音色重新生成`;
+  $("#regen-modal").hidden = false;
 }
-$("#regen-engine").onchange = fillRegenVoices;
+function findBook(id) {
+  if (!lastLib) return null;
+  for (const a of lastLib.authors || []) {
+    for (const b of a.books || []) if (b.id === id) return b;
+  }
+  return null;
+}
 $("#regen-cancel").onclick = () => { $("#regen-modal").hidden = true; };
 $("#regen-go").onclick = async () => {
   if (!regenCtx) return;
   const { book, num, btn } = regenCtx;
+  const v = pickedVoice($("#regen-voice"));
   $("#regen-modal").hidden = true;
   btn.innerHTML = `${num}. 排队中…`;
   btn.classList.add("pending");
@@ -724,14 +733,11 @@ $("#regen-go").onclick = async () => {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      book, n: num,
-      engine: $("#regen-engine").value,
-      voice: $("#regen-voice").value,
-      rate: $("#regen-rate").value,
+      book, n: num, engine: v.engine, voice: v.voice, rate: $("#regen-rate").value,
     }),
   });
   const job = await res.json();
-  if (!res.ok) { $("#imp-msg").textContent = job.error || "重生失败"; return; }
+  if (!res.ok) { alert(job.error || "重生失败"); return; }
   await watchJob(job.id, btn, num);
 };
 

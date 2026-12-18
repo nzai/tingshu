@@ -53,6 +53,9 @@ type Chapter struct {
 	DurationSeconds float64
 	Sync            string
 	CueSource       string
+	Engine          string
+	Voice           string
+	Rate            string
 }
 
 // Book 是第二层。
@@ -178,6 +181,7 @@ func scanChapters(bookDir string) []Chapter {
 		ch.DurationSeconds = m.DurationSeconds
 		ch.Sync = m.Sync
 		ch.CueSource = m.CueSource
+		ch.Engine, ch.Voice, ch.Rate = m.Engine, m.Voice, m.Rate
 		ch.Audio = filepath.Join(chDir, "audio.mp3")
 		ch.Cues = filepath.Join(chDir, "cues.json")
 		ch.Source = filepath.Join(chDir, "source.json")

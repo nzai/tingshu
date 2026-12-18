@@ -29,6 +29,13 @@ tts:
     # - id: some-http
     #   type: http
     #   base_url: http://127.0.0.1:5055
+    # 本地克隆引擎（llama.cpp + Qwen3-TTS；需要先手动启动台式机的 start-tts.ps1）：
+    # - id: coco
+    #   type: llama_tts
+    #   base_url: http://127.0.0.1:9931
+    #   speaker_ref: data/voice/coco-12s.mp3   # 参考音频
+    #   lang: zh
+    #   label: coco 童声
 
 limits:
   upload_mb: 300

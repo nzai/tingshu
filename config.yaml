@@ -21,6 +21,13 @@ tts:
       speaker_ref: data/voice/mark-12s.mp3
       lang: zh
       label: Mark 克隆
+    # 童声克隆（参考音频 /srv/ftp/coco/1797598025358.wav 的 12 秒片段）
+    - id: coco
+      type: llama_tts
+      base_url: http://127.0.0.1:9931
+      speaker_ref: data/voice/coco-12s.mp3
+      lang: zh
+      label: coco 童声
 # 字幕强制对齐：把生成的音频送到台式机的 whisper 上转写，用实测时间校正字幕。
 # 只在「重新合成」时跑一次（每章约 3 分钟），结果写进 cues.json。
 asr:

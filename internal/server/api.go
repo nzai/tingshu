@@ -22,11 +22,12 @@ type authorReply struct {
 }
 
 type bookReply struct {
-	ID       string         `json:"id"`
-	Title    string         `json:"title"`
-	Author   string         `json:"author"`
-	Broken   bool           `json:"broken,omitempty"`
-	Chapters []chapterBrief `json:"chapters"`
+	ID       string          `json:"id"`
+	Title    string          `json:"title"`
+	Author   string          `json:"author"`
+	Broken   bool            `json:"broken,omitempty"`
+	TTS      library.BookTTS `json:"tts"`
+	Chapters []chapterBrief  `json:"chapters"`
 }
 
 type chapterBrief struct {
@@ -35,6 +36,10 @@ type chapterBrief struct {
 	Seconds float64 `json:"seconds"`
 	Sync    string  `json:"sync"`
 	Ready   bool    `json:"ready"`
+	// 章节级的配音覆盖（留空表示沿用书的默认）
+	Engine string `json:"engine,omitempty"`
+	Voice  string `json:"voice,omitempty"`
+	Rate   string `json:"rate,omitempty"`
 }
 
 func (s *Server) libraryRoot() string { return filepath.Join(s.cfg.DataDir, "library") }
@@ -54,11 +59,12 @@ func (s *Server) handleLibrary(w http.ResponseWriter, _ *http.Request) {
 	for _, a := range lib.Authors {
 		ar := authorReply{Name: a.Name}
 		for _, b := range a.Books {
-			br := bookReply{ID: b.ID, Title: b.Title, Author: b.Author, Broken: b.Broken}
+			br := bookReply{ID: b.ID, Title: b.Title, Author: b.Author, Broken: b.Broken, TTS: b.TTS}
 			for _, ch := range b.Chapters {
 				br.Chapters = append(br.Chapters, chapterBrief{
 					Num: ch.Num, Title: ch.Title, Seconds: ch.DurationSeconds,
 					Sync: ch.Sync, Ready: util.FileExists(ch.Audio),
+					Engine: ch.Engine, Voice: ch.Voice, Rate: ch.Rate,
 				})
 			}
 			ar.Books = append(ar.Books, br)
