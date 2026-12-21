@@ -24,7 +24,7 @@ const (
 // chapterState 是每章的持久化状态，写在 data/state/<作者>/<书名>/<NN>.json。
 type chapterState struct {
 	Num       int       `json:"num"`
-	State     string    `json:"state"` // uploading | ready | off_shelf（absent 不落状态文件）
+	State     string    `json:"state"` // uploading | ready | off_shelf | absent（absent tombstone 用于遮蔽旧章节目录）
 	Hash      string    `json:"hash,omitempty"`
 	Prev      string    `json:"prev,omitempty"`
 	PrevHash  string    `json:"prev_hash,omitempty"`
@@ -136,13 +136,26 @@ func (s *Server) clearStateLocked(author, title string, num int) error {
 	return nil
 }
 
-// effectiveStateLocked 返回章的有效状态：状态文件优先；否则旧数据（章节目录存在）按 ready；
-// 都没有按 absent。调用方须持有 s.mu。
+// writeAbsentStateLocked 把章回退到 absent：若章节目录仍存在（旧版本文件还在），
+// 写显式 {"state":"absent"} tombstone 遮蔽 legacy ready 回落；否则删除状态文件。
+// 调用方须持有 s.mu。
+func (s *Server) writeAbsentStateLocked(author, title string, num int, now time.Time) error {
+	if fi, err := os.Stat(s.libraryChapterDir(author, title, num)); err == nil && fi.IsDir() {
+		return s.saveStateLocked(author, title, num, chapterState{
+			Num: num, State: publish.StateAbsent, UpdatedAt: now,
+		})
+	}
+	return s.clearStateLocked(author, title, num)
+}
+
+// effectiveStateLocked 返回章的有效状态：状态文件（含显式 absent tombstone）优先；
+// 状态文件缺失且旧章节目录存在→ready；都没按 absent。State 空/未知、状态文件损坏
+// 或 Stat 出错一律按 absent，不回落 legacy ready。调用方须持有 s.mu。
 func (s *Server) effectiveStateLocked(author, title string, num int) string {
 	path := s.statePath(author, title, num)
 	if st, ok := s.readStateLocked(author, title, num); ok {
 		switch st.State {
-		case publish.StateUploading, publish.StateReady, publish.StateOffShelf:
+		case publish.StateUploading, publish.StateReady, publish.StateOffShelf, publish.StateAbsent:
 			return st.State
 		default:
 			// 空/未知状态：按未上架处理，绝不能回落到旧数据 ready 而把不可播章节放出来。
