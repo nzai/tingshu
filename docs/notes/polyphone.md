@@ -32,3 +32,19 @@
 - IndexTTS-2.5：拼音/音素级显式控制，音色好，需 8GB 级显存。
 - CosyVoice2：Apache-2.0，质量高，无拼音显式接口，需显存。
 - PaddleSpeech：可直接喂拼音，CPU 可跑，但音色是 2021 年水平。
+
+## 2026-12-21 追加：地→的 规则的误伤
+
+`tools/make_pronounce.py` 用 jieba 词性判断"助词地"，早期两处 bug 让名词"地"（dì）
+被改成"的"（de）送进 TTS：
+
+1. `fix_clause` 调 `is_particle` 时传的是字面量 `"地"` 而不是 token 本身，
+   于是 `平地`（n）这种整词被当成单字"地"处理；
+2. 兜底启发式 `prev_ch in ADVERB_TAIL` 没排除名词：`高地`（"新高地"被切成
+   `新高`+`地`）、`把地卖了` 里的"地"都被改了。
+
+结果 `Trade Like a Stock Market Wizard` 的 `pronounce.json` 里出现 9 条"新高地→新的"、
+1 条"平地→平的"、1 条"把地卖了→把的卖了"。已删除这 12 条并修好生成器
+（传 token、名词词表 `NOUN_LEFT`、介词后不认助词、`猛地` 这类副词词条保留）。
+
+**改动 pronounce.json 之后必须重跑受影响章节的 tts**，否则旧音频还是错音。
