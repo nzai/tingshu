@@ -1,36 +1,72 @@
 # tingshu（听书）
 
-把 PDF 书做成"说书人"音频的私人听书网站：LLM 把每一章改写成中文口播稿，TTS 合成音频，网页上边听边看讲解稿或原文，文字跟着声音走。
+把 PDF 书做成"说书人"音频的私人听书网站。代码库有两个部署角色：
+
+- **`tingshu serve`（sh 播放服务）**：只读播放页 `/`、独立的书库维护页 `/library`、发布 API `/api/publish/...`（Bearer）与维护 API `/api/library/admin/...`；只保存播放产物，带认证与访问日志。不做 PDF 导入、LLM 改写、TTS/ASR 合成，也没有生成任务队列。
+- **台式机生成侧**：PDF 导入、LLM 改写、TTS/ASR、任务队列与"上架"由台式机 Windigo 桌面客户端完成，通过冻结的发布契约把章节推送、提交到 serve。客户端及其 `studio.yaml`、本机 ASR 等实现属于客户端分支，细节以 [客户端计划](docs/superpowers/plans/2026-12-21-studio-client.md) 与 [设计文档](docs/superpowers/specs/2026-12-21-studio-player-split-design.md) 为准；**这些客户端文件尚未合入本服务端分支**。
+
+本分支已实现的是服务端播放/发布/维护能力，以及两端共用的 Go 包：
+
+- `internal/publish`：冻结的发布契约——wire 类型与常量、文件白名单、内容哈希、清单校验和 HTTP 客户端（契约测试含黄金向量）。
+- `internal/jobs`：单 worker 任务队列，由服务端抽出供客户端复用；`serve` 本身不再使用它。
 
 前后端是一个 Go 二进制：`go build` 出 `bin/tingshu`，前端（`web/`）用 `embed` 打进去，运行时不依赖 Node 构建链。
 
-## 功能
+## 功能（serve）
 
-- **PDF 导入**：网页 `＋ 导入` 或 `tingshu add`。自动读目录、识别章节和页码，抽取正文与插图；认不出目录时可用 `--pages` 手工给页码范围。
-- **懒生成 + 整本生成**：导入只登记章节；点开哪章才生成哪章。导入表单勾选「导入后立刻生成整本」（默认勾选），或点书旁的 `▶ 全书`，把没生成的章节一次性排队。
-- **生成进度**：书下面有进度条与文字（第几章/共几章、阶段、配音块数、预计剩余时间），刷新页面也能看到。
-- **配音角色可选**：
-  - 导入时选音色和语速；
-  - 每章右侧的 `↻` 可以换个音色/语速单独重生这一章（只重做配音，原文和稿子复用）；
-  - 每本书的默认配音在 `book.json`，单章覆盖在章节的 `meta.json`。
-- **播放器**：播放/暂停、进度条、时间、音量 0–200%（弹出层里的垂直滑块，可静音）；字幕逐句跟随；点某句从那里开始播；`看原文` 切到段落视图并显示插图；手机窄屏自动折成两行布局。
-- **主题 / PWA**：四套皮肤（紙紅、青苔、靛金、墨瓶），可加入主屏幕。
-- **删除书**：书旁的 `删除` 会删掉 PDF、音频和全部生成结果；该书作者目录下没有别的书时，作者目录一起删掉。有任务在跑时拒绝删除。
-- **认证**：首次访问带 `?token=` 换签名 cookie，之后靠 cookie。`config.yaml` 里不填 token 时会生成并持久化到 `data/.token`。
+- **播放页 `/`（只读）**：书库浏览、章节播放/暂停、进度条、时间、音量 0–200%（Web Audio，`<audio>.volume` 上限 1）、逐句字幕跟随、点某句从那里开始播、`看原文` 切到段落视图并显示插图、四套主题（紙紅、青苔、靛金、墨瓶）、可加入主屏幕（PWA）、手机窄屏两行布局。播放页没有任何导入、生成、重生、删除或维护入口。
+- **书库维护页 `/library`**：列出服务端所有书与章节及其状态（`uploading`/`ready`/`off_shelf`），提供删除整本（带确认，先中止该书未完成上传）、删除单章（带确认）、单章下架与恢复上架。`uploading` 章节不允许下架/删除单章，按钮禁用且服务端返回 409。删除/下架/恢复只在这里触发。
+- **认证**：首次访问带 `?token=` 换签名 cookie，之后靠 cookie；`data/.token` 留空时首次启动生成并打印在启动日志里。播放接口与页面使用 cookie/`?token=`；发布 API 只接受 `Authorization: Bearer <data/.token 的值>`；维护 API 接受 cookie/`?token=` 或 Bearer。
+- **状态可见**：上传中的章节在播放页列出但禁用并标注"上传中"；`absent` 和 `off_shelf` 章节不出现在播放页书库列表中。
 
-## 工作原理
+## 章节状态与播放
 
-每一章流水线（`internal/pipeline`）：
+每章持久化状态为 `absent` / `uploading` / `ready` / `off_shelf`：
 
-1. **抽取**（`extracting`）：poppler 抽正文段落和插图。
-2. **读图表**（`describing`）：视觉 LLM 给每张图写一句图注（带缓存，重跑不重付）。
-3. **写朗读稿**（`narrating`）：LLM 把英文原文改写成中文口播稿（`script.txt`）。
-4. **对齐**（`aligning`）：LLM 把稿子的句子对应到原文段落（`align.json`，供原文视图高亮）。
-5. **配音**（`synthesizing`）：按句切成 ≤450 字的块送 TTS，拼接成 `audio.mp3`，写 `cues.json`。
-6. **字幕对齐**：能返回句边界的引擎（edge）直接用引擎时间；克隆引擎没有边界时，把音频交给 ASR（whisper.cpp）按 token 级时间戳对齐；ASR 不可用或失败时退回静音吸附 / 按字数估算。
-7. **打包**：写 `meta.json`（标题、时长、sync 状态、cue_source），记录各步哈希到 `done.json`，输入没变就跳过，实现断点续跑。
+- `absent`：未上架（服务端无该章可播版本，不出现在书库列表）。
+- `uploading`：上传中（`begin` 后持久化；不可播）。
+- `ready`：已上架（可播）。
+- `off_shelf`：已下架（文件保留、不可播、不出现在播放页书库列表，可在 `/library` 恢复为 `ready`）。
+- 历史已有书没有状态记录时一律按 `ready` 对待，无需迁移。
 
-一章失败不拖累其他章，最后统一报错。网页任务队列是单 worker 串行（TTS 并发本身是瓶颈）；同一章已有排队/运行中的任务时不会重复建任务，整本任务每章开工前会跳过"在队列里另有单章任务"的章节。
+播放侧行为：
+
+- `/api/library` 不列出 `absent` 与 `off_shelf` 章节；`uploading` 章节列出但禁用并标注"上传中"。
+- `/api/chapter`、`/api/audio`（以及插图接口）对 `uploading` 章节返回 **409** `{"error":"chapter_uploading","detail":[...]}`，对 `off_shelf` 章节返回 **409** `{"error":"chapter_off_shelf","detail":[...]}`；不提供音频或正文内容。
+- 非法书标识/章号返回 422；书或章不存在返回 404；未认证返回 401。
+- 旧数据兼容：没有状态文件的历史章节目录按 `ready` 播放。
+
+## 发布契约（客户端 → serve）
+
+契约唯一事实来源是 [发布契约](docs/superpowers/specs/2026-12-21-publish-contract.md)；可执行形式是共享包 `internal/publish`，客户端与服务端 import 同一实现，不各自复制协议类型/哈希/校验。契约变更顺序：先改契约文档 → 改 `internal/publish` 及其契约测试 → 两端再适配。
+
+发布接口（5 个，JSON，认证只用 Bearer）：
+
+1. `GET /api/publish/books/{author}/{title}`：查询各章持久化状态与内容哈希；`absent` 章不出现，`off_shelf` 章保留哈希出现；服务端既无书库目录也无任何状态时 404。
+2. `POST /api/publish/books/{author}/{title}/chapters/{num}/begin`：请求体含章内容哈希 `hash` 与完整清单 `files`（`path`/`sha256`/`size`）。立即持久化 `uploading` 并记住上一个稳定状态，返回随机 `uploadId`；同一章再次 begin 视为重开，旧 `uploadId` 立即失效（后续调用 404）。
+3. `PUT /api/publish/uploads/{uploadId}/files/{path}?sha256=<hex>`：上传单个白名单文件的原始字节；服务端校验大小与 SHA-256 等于清单，允许幂等覆盖重传。
+4. `POST /api/publish/uploads/{uploadId}/commit`：校验上传会话、清单、全部文件实际大小/哈希、必需文件与内容哈希，全部通过后原子替换章节目录、状态置 `ready`，并重算 `book.json`。校验失败返回 422 并回退到上一个稳定状态，旧文件不被破坏。
+5. `POST /api/publish/uploads/{uploadId}/abort`：清理暂存会话，回退到上一个稳定状态（`ready`/`off_shelf`/`absent`），旧版本文件不变；响应返回回退后的 `state`。
+
+规则与超时：
+
+- 章文件白名单（单个 ASCII 文件名）：`meta.json`、`audio.mp3`、`cues.json`、`script.txt`、`source.json`、`align.json`、`fig-*.png`。
+- 必需文件固定为 `meta.json`、`audio.mp3`、`cues.json`、`script.txt`；缺任一必需文件在 begin 或 commit 返回 **422** `{"error":"missing_required_files","detail":[...]}`，不完整章节永远不能 commit 成 `ready`。`source.json`、`align.json`、`fig-*.png` 可选。
+- 章内容哈希：清单按 `path` 升序排列，输出字段顺序固定为 `path`/`sha256`/`size` 的紧凑 JSON 数组，对其 UTF-8 字节求 SHA-256（64 位小写十六进制）。
+- 暂存区与书库在同一文件系统；commit 校验全部通过才原子替换，失败/abort/超时都不得破坏旧版本。
+- 超时：**无活动 10 分钟**、**会话总时限 60 分钟**；超时、abort、提交失败都回退到上一个稳定状态。`serve` 启动时会清理残留的 `uploading` 状态并按同一规则回退。
+- 暂存上传默认硬上限：单文件 512 MiB、会话总计 1 GiB、同时活跃上传最多 8 个（服务端常量）。
+- 书标识与文件路径都做路径安全校验（拒绝 `..`、绝对路径、Windows 盘符、控制字符、白名单外文件名），非法请求返回 422，且不会写到 `data/library` 之外。
+- 所有错误响应统一为 `{"error":"<错误码>","detail":["<补充说明>"]}`；冻结错误码 `chapter_uploading`、`chapter_off_shelf`、`missing_required_files`，其余错误码由实现定义。
+- `book.json` 由服务端从各章 `meta.json` 推导重算（只聚合 `ready` 章），在 commit、删除整本、删除单章、下架、恢复上架时重算；客户端不单独上传 `book.json`。
+
+维护接口（`/api/library/admin/...`，浏览器认证或 Bearer）：
+
+- `GET /api/library/admin/books`：列出所有书与章及状态（`uploading`/`ready`/`off_shelf`）。
+- `POST /api/library/admin/books/{author}/{title}/chapters/{num}/off-shelf`：`ready` → `off_shelf`（文件保留）；`uploading` 返回 409 `chapter_uploading`。
+- `POST /api/library/admin/books/{author}/{title}/chapters/{num}/restore`：`off_shelf` → `ready`，并重算 `book.json`。
+- `DELETE /api/library/admin/books/{author}/{title}`：先中止并清理该书所有未完成上传，再删除整本，成功返回 204。
+- `DELETE /api/library/admin/books/{author}/{title}/chapters/{num}`：删除单章文件并回到 `absent`，重算 `book.json`，成功返回 204；`uploading` 章节返回 409。
 
 ## 数据目录
 
@@ -39,34 +75,29 @@
 ```
 data/library/<作者>/<书名>/
   book.json             作者、书名、总时长、默认 tts{engine,voice,rate}
-  source.pdf            上传的原始 PDF
-  pronounce.json        可选：发音改写表（见下）
-  figcache.json         图注缓存
   chapters/NN/
     meta.json           章号、标题、页码、时长、sync、cue_source、章节配音覆盖
-    script.txt          朗读稿（TITLE: 行 + 正文）
+    script.txt          朗读稿
     cues.json           字幕时间轴 [{"s":秒,"e":秒,"t":"..."}]
     source.json         原文段落 + 图
     align.json          句子→段落对齐
     audio.mp3           合成音频
-    done.json           各步骤输入哈希（续跑缓存）
-    fig-p<页>-<序号>.png 插图
-data/voice/             克隆参考音频（如 mark-12s.mp3、coco-12s.mp3）
-data/jobs/              任务记录
-data/.token, .secret    认证 token 与 cookie 签名密钥
-data/access.log         访问日志
+    fig-*.png           插图
+data/state/<作者>/<书名>/<NN>.json   章状态与内容哈希
+data/uploads/<uploadId>.json        上传会话
+data/staging/<uploadId>/            上传暂存区（与 data/library 同文件系统）
+data/.token, data/.secret           认证 token 与 cookie 签名密钥
+data/access.log                     访问日志
 ```
 
-`-` 目录名就是侧栏的「作者 → 书 → 章」；没有数据库，删书即删目录。
+serve 只保留播放所需产物。草稿（`source.pdf`、`done.json`、`figcache.json`、`pronounce.json` 等）留在台式机本地书库，不上传到 serve。状态目录里的损坏/非规范文件会被隔离到同目录的 `.invalid/`。`-` 目录名就是侧栏的「作者 → 书 → 章」；没有数据库，删书即删目录。
 
 ## 快速开始
 
 依赖：
 
 - Go 1.27（`go.mod` 里是 1.27.1）；依赖已 vendor，`make build` / `make test` 不需要联网。
-- poppler：`pdftotext`、`pdfimages`、`pdfinfo`
-- `ffmpeg`、`ffprobe`
-- Python 3 + `edge-tts`（内置 `edge` 引擎通过 `tools/edge_bridge.py` 调）
+- `serve` 本身不需要 poppler、ffmpeg、Python/edge-tts、LLM、TTS 或 ASR。这些是生成侧（台式机客户端 / 本地高级命令）的依赖。
 
 ```sh
 cp config.example.yaml config.yaml     # 按需修改
@@ -76,7 +107,24 @@ make build                             # 产出 bin/tingshu
 
 首次启动会在日志里打印带 token 的地址，浏览器打开一次即可；不带 token 的请求返回 401。
 
-部署（nginx + 证书 + systemd）见 `deploy/`：`deploy/setup-subdomain.sh`（需要 root）和 `deploy/tingshu.service`（系统级单元）。
+部署（nginx + 证书 + systemd）见 `deploy/`：`deploy/setup-subdomain.sh`（需要 root）和 `deploy/tingshu.service`（系统级单元）。生产环境应走 HTTPS：发布接口使用 Bearer token，`data/.token` 的值就是客户端的 `server.token`。
+
+## 配置
+
+`config.example.yaml` 是 serve 最小样例，只保留播放/维护所需字段：
+
+```yaml
+addr: 127.0.0.1:3999
+data_dir: ./data
+
+auth:
+  token: ""              # 留空 = 首次启动生成 data/.token 并打印在启动日志里
+  cookie_ttl: 2160h      # 90 天
+```
+
+- `serve` 不读取 `llm` / `tts` / `asr` / `poppler` / `ffmpeg` 等生成字段；`internal/config/config.go` 仍保留这些结构体字段供 CLI/客户端复用，缺失字段按默认值补齐。
+- 生成侧配置（LLM、TTS 引擎、ASR、poppler/ffmpeg 路径等）由台式机客户端使用独立的 `studio.yaml`，样例与字段以客户端分支计划为准。
+- `config.yaml`、`studio.yaml` 不入库（`config.yaml` 已在 `.gitignore`）。
 
 ## 命令行
 
@@ -84,64 +132,32 @@ make build                             # 产出 bin/tingshu
 
 | 命令 | 作用 |
 | --- | --- |
-| `tingshu serve` | 启动听书网站 |
-| `tingshu add <book.pdf>` | 导入 PDF 并登记章节，不生成音频。`--author` / `--title` / `--engine` / `--voice` / `--rate` / `--pages` |
-| `tingshu rebuild --book "<作者>/<书名>"` | 重跑一本书或一章（`--chapter N`），`--from figures\|narrate\|align\|tts` 指定从哪步开始 |
+| `tingshu serve` | 启动播放与书库维护服务；用上面的最小配置即可 |
+| `tingshu add <book.pdf>` | 本地高级命令：导入 PDF 并登记章节，不生成音频。`--author` / `--title` / `--engine` / `--voice` / `--rate` / `--pages` |
+| `tingshu rebuild --book "<作者>/<书名>"` | 本地高级命令：重跑一本书或一章（`--chapter N`），`--from figures\|narrate\|align\|tts` 指定从哪步开始 |
 | `tingshu verify --book ...` | 按现有产物重算各章 `sync` 状态并打印验收表（不调模型、不合成） |
 | `tingshu align-asr --book ... --chapter N` | 对已有音频重跑一次 whisper 强制对齐，重写字幕时间（需要配置 `asr.enabled`） |
 | `tingshu toc --book ...` | 打印从 PDF 目录识别出的章号/标题/页码；`--apply` 把英文标题写回空的章节标题，`--force` 覆盖已有标题 |
 
-## TTS 引擎
-
-引擎在 `config.yaml` 的 `tts.engines` 注册；上传/重生时通过 `GET /api/engines` 列出可选音色（引擎+音色摊平成一个下拉）。
-
-| 类型 | 说明 |
-| --- | --- |
-| `exec` | 子进程协议：`--list-voices` 输出 JSON（`boundaries`/`voices`），`--synth req.json out.mp3` 合成并写 `out.events.json`。内置 `edge` 引擎用的是 `tools/edge_bridge.py`（edge-tts，中文有句边界，可用音色：云希/云健/云扬/晓晓/Andrew）。 |
-| `http` | 自定义 HTTP 协议：POST `/voices`、POST `/synthesize`（音频 base64 + events）。 |
-| `llama_tts` | 本地克隆引擎，调 llama.cpp 的 `llama-server`：POST `/tts`（multipart，`input`/`lang`/`speaker_ref`/……），每次请求带参考音频做零样本克隆。支持 `speaker_ref`（参考音频，决定音色）、`lang`、`label`。服务端不返回句边界，字幕时间由 ASR/估算得到。 |
-
-说明：
-
-- `llama_tts` 需要外部服务（`llama-server` 加 Qwen3-TTS，通常在另一台带 GPU 的机器的 `127.0.0.1:9931`）；`n_predict` 按字数给足，避免默认 512 帧（约 41 秒）截断。这个服务不在本仓库内。
-- 克隆引擎不接受 `speed` 参数，语速统一由流水线拼接后用 `ffmpeg atempo` 处理（会同步缩放 cue 时间）。
-- 上传表单和每一章的 `↻` 都能选音色与语速；选中的书级默认写进 `book.json`，章节级覆盖写进该章 `meta.json`。
-- 同一本书可以混用不同引擎/音色（章节覆盖）。
-
-## 发音改写（多音字）
-
-中文 TTS 可能把句末助词「地」（de）读成 dì；`data/library/<作者>/<书名>/pronounce.json` 是一个 **整句→改写后整句** 的替换表，只在送进 TTS 前做字符串替换，不改标点、不换句子，字幕显示时还原原文。
-
-- `tools/polyphone_report.py`：扫描稿子里的多音字风险词，定位句子。
-- `tools/make_pronounce.py`：用 jieba 词性自动生成"地→的"条目（名词性的"新高地/平地/把地卖了"等由 `NOUN_LEFT` 词表保护，不能改）。
-- 注意：这个方法是基于字面的，不是拼音/音素输入；改完发音表后受影响的章节需要重新配音才会生效。背景与教训见 `docs/notes/polyphone.md`。
-
-## 配置
-
-`config.example.yaml` 是完整样例，主要保留配置：
-
-- `addr` / `data_dir` / `auth.token` / `auth.cookie_ttl`
-- `llm`：OpenAI 兼容端点（`base_url`、`model`、`vision_model`、`max_tokens`、`temperature`、`timeout`）
-- `tts`：`default_engine`、`default_voice`、`default_rate`、`workers`、`engines`（`exec` / `http` / `llama_tts`）
-- `asr`：`enabled`、`ssh_host`、`work_dir`、`whisper_cli`、`model`——可选。开启后把音频变成 16k 单声道 wav，`scp` 到 `ssh_host`，跑 `whisper-cli -m <model> -f <wav> -l zh -ojf -of <out>`，取 token 级时间戳对齐（`-l zh` 写死）。
-- `limits.upload_mb`、`poppler.*`、`ffmpeg.*`
+`serve` 是 sh 上的日常入口；`add`/`rebuild`/`verify`/`align-asr`/`toc` 是面向本地书库的高级/维护命令，目前仍读取 `config.yaml` 的生成字段（最小 serve 配置不包含这些字段）。台式机客户端及其配置方式（客户端计划中的 `studio.yaml`、本机 ASR 等）属于客户端分支，尚未合入本分支。
 
 ## 开发与测试
 
 ```sh
-make test     # go test ./...
-make build    # go build -o bin/tingshu ./cmd/tingshu
+gofmt -l cmd internal web   # 无输出
+make test                   # go test ./...，不联网
+make build                  # 产出 bin/tingshu
 ```
 
-代码结构：`cmd/tingshu`（CLI）、`internal/pipeline`（分章/对齐/合成流水线）、`internal/tts`（引擎）、`internal/asr`（whisper 对齐）、`internal/server`（HTTP 与任务队列）、`internal/library`（书库与导入）、`internal/pdf`、`internal/llm`、`internal/store`、`internal/config`、`web/`（前端）、`tools/`（TTS 桥与稿子工具）。
-
-`docs/` 里：`notes/polyphone.md`（发音结论）、`verify/`（验收记录，日期命名）、`superpowers/`（初版设计与计划，历史文档，部分描述已过时）。
+- 测试使用 fake 引擎、本地 `httptest` 服务与临时目录，不引入真实 LLM/TTS/ASR 网络调用。
+- 契约测试在 `internal/publish`（包含契约文档第 8 节的两个黄金内容哈希向量）；共享队列测试在 `internal/jobs`；服务端状态机/发布/维护/播放测试在 `internal/server`；配置测试在 `internal/config`（含 `config.example.yaml` 可加载且不含生成字段）；播放页与维护页的静态断言在 `web/*_test.go`。
+- 代码结构：`cmd/tingshu`（CLI）、`internal/server`（播放/发布/维护 API、认证、章状态机与暂存原子替换，无生成依赖）、`internal/publish`（冻结契约与 HTTP 客户端）、`internal/jobs`（单 worker 队列）、`internal/library`（书库扫描/名字清洗）、`internal/store`（JSON 原子写）、`internal/config`、`web/`（`/` 只读播放 + `/library` 维护，无构建链）。生成侧的 `internal/pipeline`、`internal/tts`、`internal/asr`、`internal/llm`、`internal/pdf`、`tools/` 仍在本分支代码中供本地高级命令与客户端复用；`internal/server` 与 `serve` 路径不依赖它们（流水线装配 `newDeps` 只由 `add`/`rebuild` 调用）。
+- `docs/` 里：[发布契约](docs/superpowers/specs/2026-12-21-publish-contract.md)（冻结协议事实来源）、[设计文档](docs/superpowers/specs/2026-12-21-studio-player-split-design.md)、[服务端计划](docs/superpowers/plans/2026-12-21-studio-serve.md)、[客户端计划](docs/superpowers/plans/2026-12-21-studio-client.md)、`notes/polyphone.md`（发音结论）、`verify/`（验收记录，日期命名）、`superpowers/specs/2026-11-23-tingshu-design.md` 与 `superpowers/plans/2026-11-23-pipeline.md`（初版设计与计划，历史文档，部分描述已过时）。
 
 ## 已知限制
 
-- 只支持可直接抽文本的 PDF；扫描版没有 OCR。目录识别是启发式，认不出时用 `add --pages`。
-- 单用户私人部署；播放位置只在浏览器的 localStorage 里。
-- 中文时间轴是句级；无边界引擎依赖 ASR（whisper）实测对齐，ASR 失败时退回估算/静音吸附。
-- `sync` 为 `partial` 的章节是图表密集、稿子跳过了部分原文段落的情况（例如某些书的第 3、5、10 章）；字幕仍可用，只是不做段落级完整高亮。
-- 克隆引擎、ASR 需要另一台机器上的 llama.cpp / whisper.cpp 服务和 ssh 通道；这些不在本仓库里。
-- 生成很慢（LLM 改写 + 逐块 TTS），靠后台任务和进度展示；任务重启后未完成的会标为中断，需重新触发。
+- 单用户私人部署；没有数据库，所有状态落在文件系统；播放位置只在浏览器的 localStorage 里。
+- 上传超时与上限是服务端常量（无活动 10 分钟 / 总时限 60 分钟；单文件 512 MiB / 会话 1 GiB / 最多 8 个活跃上传），未纳入 `config.yaml`。
+- `sync` 为 `partial` 的章节是图表密集、稿子跳过了部分原文段落的情况；字幕仍可用，只是不做段落级完整高亮。
+- 上传中的章节不能播放、不能下架或删除单章；下架章不在播放页书库列表且不可播，需要在 `/library` 恢复。
+- 生成、TTS 引擎、ASR、发音改写等能力属于生成侧；本服务端不提供相关接口，也不在播放页展示生成入口。

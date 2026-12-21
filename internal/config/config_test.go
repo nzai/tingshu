@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -92,5 +93,38 @@ tts:
 `)
 	if _, err := Load(p); err == nil {
 		t.Fatal("want error for unknown engine type")
+	}
+}
+
+func TestLoadMinimalServeConfig(t *testing.T) {
+	p := writeTempConfig(t, "addr: 127.0.0.1:3999\ndata_dir: ./data\nauth:\n  cookie_ttl: 2160h\n")
+	c, err := Load(p)
+	if err != nil {
+		t.Fatalf("serve 最小配置应能加载: %v", err)
+	}
+	if c.Addr != "127.0.0.1:3999" || c.DataDir != "./data" || time.Duration(c.Auth.CookieTTL) != 2160*time.Hour {
+		t.Fatalf("minimal config = %+v", c)
+	}
+}
+
+func TestExampleConfigLoads(t *testing.T) {
+	c, err := Load(filepath.Join("..", "..", "config.example.yaml"))
+	if err != nil {
+		t.Fatalf("config.example.yaml 必须可加载: %v", err)
+	}
+	if c.Addr == "" || c.DataDir == "" {
+		t.Fatalf("示例缺少 serve 必需默认字段: %+v", c)
+	}
+}
+
+func TestExampleConfigIsServeOnly(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "config.example.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"llm:", "tts:", "asr:", "poppler:", "ffmpeg:"} {
+		if strings.Contains(string(raw), field) {
+			t.Fatalf("serve 示例不应包含生成配置 %q", field)
+		}
 	}
 }
