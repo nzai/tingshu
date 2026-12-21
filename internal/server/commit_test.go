@@ -861,3 +861,235 @@ func TestStageLocalIOErrorVsReadError(t *testing.T) {
 		mustServerAPIError(t, err, 500, "internal_error")
 	})
 }
+
+func prepareBeginWithPendingBackup(t *testing.T) (*Server, string, string, publish.ChapterManifest) {
+	t.Helper()
+	s, _, bookDir := testServer(t)
+	ch1 := filepath.Join(bookDir, "chapters", "01")
+	if err := os.RemoveAll(ch1); err != nil {
+		t.Fatal(err)
+	}
+	const oldID = "oldupload1"
+	backup := s.stagingDir(oldID) + ".old"
+	writeTestFile(t, filepath.Join(backup, "audio.mp3"), []byte("OLD-AUDIO"))
+	writeTestFile(t, filepath.Join(backup, "meta.json"), []byte(`{"num":1,"duration_seconds":12}`))
+	writeTestFile(t, filepath.Join(s.stagingDir(oldID), "audio.mp3"), []byte("PARTIAL-NEW"))
+	writeTestFile(t, filepath.Join(s.stagingDir(oldID)+".discard", "junk"), []byte("OLD-DISCARD"))
+	now := time.Now()
+	if err := store.Save(s.sessionPath(oldID), uploadSession{
+		UploadID: oldID, Author: "作者", Title: "书", Num: 1, Hash: "newhash",
+		Prev: publish.StateReady, PrevHash: "oldhash", CreatedAt: now, LastActiveAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(s.statePath("作者", "书", 1), chapterState{
+		Num: 1, State: publish.StateUploading, Prev: publish.StateReady, PrevHash: "oldhash", UploadID: oldID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := manifestDirFixture(t)
+	return s, ch1, oldID, m
+}
+
+func TestBeginRestoresPendingBackupBeforeDroppingOldUpload(t *testing.T) {
+	t.Run("restore_failure_rejects_begin", func(t *testing.T) {
+		s, ch1, oldID, m := prepareBeginWithPendingBackup(t)
+		s.renameFn = func(old, new string) error {
+			if new == ch1 {
+				return errors.New("injected restore failure")
+			}
+			return os.Rename(old, new)
+		}
+		_, err := s.beginUpload("作者", "书", 1, m)
+		mustServerAPIError(t, err, 500, "replace_failed")
+		backup := s.stagingDir(oldID) + ".old"
+		if raw, err := os.ReadFile(filepath.Join(backup, "audio.mp3")); err != nil || string(raw) != "OLD-AUDIO" {
+			t.Fatalf("拒绝 begin 后旧版本备份必须保留: %q err=%v", raw, err)
+		}
+		if _, err := os.Stat(ch1); !os.IsNotExist(err) {
+			t.Fatalf("恢复失败不应创建 target: %v", err)
+		}
+		st, ok := s.readStateLocked("作者", "书", 1)
+		if !ok || st.State != publish.StateUploading || st.UploadID != oldID {
+			t.Fatalf("拒绝 begin 后旧状态应原样保留: %+v ok=%v", st, ok)
+		}
+		if _, err := os.Stat(s.sessionPath(oldID)); err != nil {
+			t.Fatalf("拒绝 begin 后旧 session 应保留: %v", err)
+		}
+		entries, _ := os.ReadDir(filepath.Join(s.cfg.DataDir, "uploads"))
+		if len(entries) != 1 || entries[0].Name() != oldID+".json" {
+			t.Fatalf("恢复失败不应创建新 session: %v", entries)
+		}
+	})
+	t.Run("success_restores_old_then_reopen_abort_keeps_old", func(t *testing.T) {
+		s, ch1, oldID, m := prepareBeginWithPendingBackup(t)
+		sess, err := s.beginUpload("作者", "书", 1, m)
+		if err != nil {
+			t.Fatalf("rename 恢复后 begin 应成功: %v", err)
+		}
+		if raw, _ := os.ReadFile(filepath.Join(ch1, "audio.mp3")); string(raw) != "OLD-AUDIO" {
+			t.Fatalf("旧版本应先恢复到 target: %q", raw)
+		}
+		for _, p := range []string{
+			s.sessionPath(oldID),
+			s.stagingDir(oldID),
+			s.stagingDir(oldID) + ".old",
+			s.stagingDir(oldID) + ".discard",
+		} {
+			if _, err := os.Stat(p); !os.IsNotExist(err) {
+				t.Fatalf("旧上传残留未清理 %s: %v", p, err)
+			}
+		}
+		st, ok := s.readStateLocked("作者", "书", 1)
+		if !ok || st.State != publish.StateUploading || st.UploadID != sess.UploadID ||
+			st.Prev != publish.StateReady || st.PrevHash != "oldhash" {
+			t.Fatalf("重开后状态 = %+v ok=%v", st, ok)
+		}
+		gotState, err := s.abortUpload(sess.UploadID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotState != publish.StateReady {
+			t.Fatalf("abort 返回 state = %q, want ready", gotState)
+		}
+		if raw, _ := os.ReadFile(filepath.Join(ch1, "audio.mp3")); string(raw) != "OLD-AUDIO" {
+			t.Fatalf("重开会话 abort 后旧版仍应可播: %q", raw)
+		}
+		if got := s.effectiveState("作者", "书", 1); got != publish.StateReady {
+			t.Fatalf("abort 后有效状态 = %q, want ready", got)
+		}
+	})
+}
+
+func TestRollbackStaleSessionKeepsCommittedTarget(t *testing.T) {
+	s, _, bookDir := testServer(t)
+	ch1 := filepath.Join(bookDir, "chapters", "01")
+	writeTestFile(t, filepath.Join(ch1, "audio.mp3"), []byte("NEW-AUDIO"))
+	writeTestFile(t, filepath.Join(ch1, "meta.json"), []byte(`{"num":1,"duration_seconds":25}`))
+	if err := store.Save(s.statePath("作者", "书", 1), chapterState{
+		Num: 1, State: publish.StateReady, Hash: "newhash",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const staleID = "stale-old-session"
+	writeTestFile(t, filepath.Join(s.stagingDir(staleID), "audio.mp3"), []byte("PARTIAL-NEW"))
+	writeTestFile(t, filepath.Join(s.stagingDir(staleID)+".old", "audio.mp3"), []byte("OLD-AUDIO"))
+	writeTestFile(t, filepath.Join(s.stagingDir(staleID)+".discard", "junk"), []byte("OLD-DISCARD"))
+	old := time.Now().Add(-uploadIdleTimeout - time.Minute)
+	if err := store.Save(s.sessionPath(staleID), uploadSession{
+		UploadID: staleID, Author: "作者", Title: "书", Num: 1, Hash: "newhash",
+		Prev: publish.StateReady, PrevHash: "oldhash", CreatedAt: old, LastActiveAt: old,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.expireUploads(); err != nil {
+		t.Fatalf("清理已提交后的残留旧会话不应报错: %v", err)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(ch1, "audio.mp3")); string(raw) != "NEW-AUDIO" {
+		t.Fatalf("state=ready 时旧 session 不得用 .old 覆盖新 target: %q", raw)
+	}
+	st, ok := s.readStateLocked("作者", "书", 1)
+	if !ok || st.State != publish.StateReady || st.Hash != "newhash" {
+		t.Fatalf("state 应保持 ready/newhash: %+v ok=%v", st, ok)
+	}
+	for _, p := range []string{
+		s.sessionPath(staleID),
+		s.stagingDir(staleID),
+		s.stagingDir(staleID) + ".old",
+		s.stagingDir(staleID) + ".discard",
+	} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("旧会话残留未清理 %s: %v", p, err)
+		}
+	}
+}
+
+func TestExpireInvalidIdentitySessionDoesNotBlockBegin(t *testing.T) {
+	base := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	s, _, _ := testServer(t)
+	cur := base
+	s.now = func() time.Time { return cur }
+	const badID = "badsess"
+	if err := store.Save(s.sessionPath(badID), uploadSession{
+		UploadID: badID, Author: "../evil", Title: "书", Num: 1, Hash: "h",
+		CreatedAt: base, LastActiveAt: base,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(s.stagingDir(badID), "audio.mp3"), []byte("PARTIAL"))
+	cur = base.Add(uploadIdleTimeout + time.Minute)
+	m, _ := manifestDirFixture(t)
+	if _, err := s.beginUpload("作者", "书", 1, m); err != nil {
+		t.Fatalf("非法标识会话不应阻塞 begin: %v", err)
+	}
+	if _, err := os.Stat(s.sessionPath(badID)); !os.IsNotExist(err) {
+		t.Fatalf("非法标识 session 应清理: %v", err)
+	}
+	if _, err := os.Stat(s.stagingDir(badID)); !os.IsNotExist(err) {
+		t.Fatalf("非法标识 session 的 staging 应清理: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(s.cfg.DataDir, "evil")); !os.IsNotExist(err) {
+		t.Fatalf("不应拼出越界路径: %v", err)
+	}
+}
+
+func TestStageTotalTimeoutDuringLongUpload(t *testing.T) {
+	base := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	s, _, _ := testServer(t)
+	cur := base
+	s.now = func() time.Time { return cur }
+	m, src := manifestDirFixture(t)
+	sess, err := s.beginUpload("作者", "书", 1, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(src, "audio.mp3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &advancingReader{data: raw, advance: func() { cur = cur.Add(uploadTotalTimeout + time.Minute) }}
+	_, err = s.stageUploadFile(sess.UploadID, "audio.mp3", audioSHA(t, m), r)
+	mustServerAPIError(t, err, 404, "upload_not_found")
+	if _, err := os.Stat(s.sessionPath(sess.UploadID)); !os.IsNotExist(err) {
+		t.Fatalf("超过总时限后 session 应清理: %v", err)
+	}
+	if _, err := os.Stat(s.stagingDir(sess.UploadID)); !os.IsNotExist(err) {
+		t.Fatalf("超过总时限后暂存应清理: %v", err)
+	}
+	st, ok := s.readStateLocked("作者", "书", 1)
+	if !ok || st.State != publish.StateReady || st.UploadID != "" {
+		t.Fatalf("超过总时限后状态应回退: %+v ok=%v", st, ok)
+	}
+}
+
+func TestOrphanRollbackRestoresBackupBeforeCleanup(t *testing.T) {
+	s, _, bookDir := testServer(t)
+	ch1 := filepath.Join(bookDir, "chapters", "01")
+	if err := os.RemoveAll(ch1); err != nil {
+		t.Fatal(err)
+	}
+	const orphanID = "orphanold"
+	writeTestFile(t, filepath.Join(s.cfg.DataDir, "uploads", orphanID+".json"), []byte("{broken"))
+	writeTestFile(t, filepath.Join(s.stagingDir(orphanID), "audio.mp3"), []byte("PARTIAL-NEW"))
+	writeTestFile(t, filepath.Join(s.stagingDir(orphanID)+".old", "audio.mp3"), []byte("OLD-AUDIO"))
+	if err := store.Save(s.statePath("作者", "书", 1), chapterState{
+		Num: 1, State: publish.StateUploading, Prev: publish.StateReady, PrevHash: "oldhash", UploadID: orphanID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.expireUploads(); err != nil {
+		t.Fatalf("孤儿会话清理: %v", err)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(ch1, "audio.mp3")); string(raw) != "OLD-AUDIO" {
+		t.Fatalf("孤儿回退应先用 .old 恢复旧版本: %q", raw)
+	}
+	st, ok := s.readStateLocked("作者", "书", 1)
+	if !ok || st.State != publish.StateReady || st.Hash != "oldhash" {
+		t.Fatalf("状态应回退 ready/oldhash: %+v ok=%v", st, ok)
+	}
+	for _, p := range []string{s.stagingDir(orphanID), s.stagingDir(orphanID) + ".old"} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("恢复后备份/暂存应清理 %s: %v", p, err)
+		}
+	}
+}

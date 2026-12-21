@@ -123,6 +123,14 @@ func (s *Server) stageUploadFile(uploadID, name, sha256Hex string, r io.Reader) 
 		_ = os.Remove(partPath)
 		return 0, &publish.APIError{StatusCode: 400, Code: "read_failed"}
 	}
+	// 流式读取可能跨过总时限：流结束后按既有超时回退，不能刷新活跃时间当成功。
+	if finish := s.now(); finish.Sub(sess.CreatedAt) > uploadTotalTimeout {
+		_ = os.Remove(partPath)
+		if err := s.rollbackSessionLocked(*sess, finish); err != nil {
+			return 0, err
+		}
+		return 0, &publish.APIError{StatusCode: 404, Code: "upload_not_found"}
+	}
 	if tooLarge {
 		_ = os.Remove(partPath)
 		return 0, &publish.APIError{StatusCode: 413, Code: "file_too_large"}
