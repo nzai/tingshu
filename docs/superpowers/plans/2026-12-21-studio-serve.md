@@ -501,7 +501,7 @@ func TestClientMapsAPIError(t *testing.T) {
   ```go
   type chapterState struct {
       Num       int       `json:"num"`
-      State     string    `json:"state"`               // uploading | ready | off_shelf（absent 不落状态文件）
+      State     string    `json:"state"`               // uploading | ready | off_shelf | absent（absent 仅作显式 tombstone；无状态文件才走 legacy ready）
       Hash      string    `json:"hash,omitempty"`      // 上次成功 commit 的内容哈希
       Prev      string    `json:"prev,omitempty"`      // uploading 时的回退稳定状态：ready | off_shelf | absent
       PrevHash  string    `json:"prev_hash,omitempty"`
@@ -527,16 +527,16 @@ func TestClientMapsAPIError(t *testing.T) {
   - `func validSegment(s string) bool`（非空、非 `.`/`..`、不含 `/` `\` NUL、`filepath.Base(s)==s`）。
   - `func splitBookID(id string) (author, title string, ok bool)`（`strings.Cut(id, "/")`，两段均 `validSegment` 且 title 不含 `/`）。
   - `func (s *Server) statePath(author, title string, num int) string`、`sessionPath(uploadID string) string`、`stagingDir(uploadID string) string`。
-  - `func (s *Server) readStateLocked(author, title string, num int) (chapterState, bool)`、`saveStateLocked(...) error`、`clearStateLocked(...) error`。
-  - `func (s *Server) effectiveStateLocked(author, title string, num int) string`：有状态文件→`st.State`；无状态文件但 `data/library/<author>/<title>/chapters/<NN>` 目录存在→`publish.StateReady`（旧数据兼容）；否则 `publish.StateAbsent`。`func (s *Server) effectiveState(author, title string, num int) string` 加锁、先 `expireUploadsLocked(s.now())` 再返回。
+  - `func (s *Server) readStateLocked(author, title string, num int) (chapterState, bool)`、`saveStateLocked(...) error`、`clearStateLocked(...) error`（`clearStateLocked` 仅物理删除状态文件，用于整本清理/测试清场，**不得用于回退到 `absent`**；回退 `absent` 一律用 `saveStateLocked` 写 tombstone）。
+  - `func (s *Server) effectiveStateLocked(author, title string, num int) string`：有状态文件→`st.State`（**显式 `absent` tombstone 直接返回 `publish.StateAbsent`，不得继续回落 legacy 目录判断**）；无状态文件但 `data/library/<author>/<title>/chapters/<NN>` 目录存在→`publish.StateReady`（旧数据兼容）；否则 `publish.StateAbsent`。`func (s *Server) effectiveState(author, title string, num int) string` 加锁、先 `expireUploadsLocked(s.now())` 再返回。
   - `func (s *Server) expireUploads()`（加锁调用 `expireUploadsLocked(s.now())`）。
   - `func (s *Server) beginUpload(author, title string, num int, m publish.ChapterManifest) (*uploadSession, error)`：加锁 → 过期清理 → 校验（见步骤）→ 旧会话失效（同章重复 `begin` **不返回 409**，按契约视为重开、旧 `uploadId` 失效）→ 建暂存目录、保存 session 与状态 `uploading`（`Hash=stableHash`、`Prev=stable`、`PrevHash=stableHash`、`UploadID=id`）→ 返回 session。`s.mu` 串行化并发 begin，最终只保留一个活动 session。
   - `func (s *Server) checkActiveUploadLocked(uploadID string, now time.Time) (*uploadSession, error)`：session 文件不存在→`*publish.APIError{404,"upload_not_found"}`；已超时（`now.Sub(LastActiveAt) > uploadIdleTimeout || now.Sub(CreatedAt) > uploadTotalTimeout`）→调用 `rollbackSessionLocked(sess, now)` 回退到 Prev/PrevHash 并清理 session/暂存/`.old` 残留，返回 `*publish.APIError{404,"upload_not_found"}`（契约 §3/§4.2：失效 uploadId 按不存在处理，不再返回 409 `upload_expired`）；状态记录缺失、不是 `uploading` 或 `UploadID != session.UploadID`→404 `upload_not_found`。
   - `func (s *Server) touchUpload(uploadID string) error`（Task 5 PUT 用：检查活动/过期、`LastActiveAt=now`、`store.Save` 回 session）。
   - `func (s *Server) abortUpload(uploadID string) (state string, err error)`：加锁读 session；缺失→404 `upload_not_found`；调用 `checkActiveUploadLocked`（超时已回退清理并返回 404 `upload_not_found`）；否则回退并删除 session/暂存（含 `.old` 残留）、重算总时长，返回回退后的稳定状态（`sess.Prev` 为空或 `absent` 时为 `absent`，否则为 `sess.Prev`）与 nil。**成功响应由 Task 6 的 HTTP 层返回 200 `{"state": state}`**。
-  - `func (s *Server) rollbackSessionLocked(sess uploadSession, now time.Time)`：仅当状态记录存在且 `st.UploadID == sess.UploadID` 时回退：`sess.Prev == "" || sess.Prev == publish.StateAbsent` → 删除状态文件；否则保存 `chapterState{Num, State: sess.Prev, Hash: sess.PrevHash, UpdatedAt: now}`；删除 session 文件、`stagingDir(uploadID)` 及其 `.old` 残留；若 `.old` 备份存在必须先按恢复逻辑把旧目录恢复回 `chapters/NN` 再清理，恢复失败则保留 `.old` 与 `uploading` 状态交由启动恢复，不得删除备份；调用 `recomputeBookTotalLocked(sess.Author, sess.Title)`（失败忽略/返回由调用方决定）。旧章节目录绝不触碰。
-  - `func (s *Server) recomputeBookTotalLocked(author, title string) error`：遍历 `data/library/<author>/<title>/chapters/*/meta.json`（读 `library.ChapterMeta`），仅当 `effectiveStateLocked == publish.StateReady` 时累加 `DurationSeconds`；读取存在则保留 `library.BookJSON` 的 `Author/Title/TTS`，设为重算后的 `TotalSeconds` 后用 `store.Save` 写回；若 `book.json` 不存在且没有任何章节目录/状态记录则返回 nil（不为不存在的书造 `book.json`），否则缺失时以路径段为 `Author/Title` 创建。`off_shelf`/`uploading`/`absent` 章不计入总时长。
-  - `func (s *Server) recoverUploading()`（serve 启动清理）：加锁；删除 `data/uploads/*.json` 与 `data/staging` 下全部内容；遍历 `data/state/*/*/*.json`，对 `State=="uploading"` 的记录按 `Prev`/`PrevHash` 回退（`Prev==""||Prev==absent` 删除状态文件，否则写回 `State=Prev, Hash=PrevHash` 并清空 `Prev/PrevHash/UploadID`）；最后对涉及的每本书 `recomputeBookTotalLocked`。**Task 5 扩展（由 Task 5 落地）**：Task 5 引入 `data/staging/<uploadId>.old` 备份后，启动清理必须先把 `data/staging` 中属于 `State=="uploading"` 记录的 `.old` 备份恢复回 `chapters/NN`（先移走可能已换入的新目标目录），再统一清理 `data/staging` 与 `data/uploads` 残留；若状态已是 `ready` 且残留 `.old`/暂存目录，则只删除残留、不推翻 ready。扩展后的完整算法与崩溃测试见 Task 5 Interfaces/Steps。
+  - `func (s *Server) rollbackSessionLocked(sess uploadSession, now time.Time)`：仅当状态记录存在且 `st.UploadID == sess.UploadID` 时回退：`sess.Prev == "" || sess.Prev == publish.StateAbsent` → **写显式 tombstone** `chapterState{Num: sess.Num, State: publish.StateAbsent, UpdatedAt: now}` 到规范 `statePath(sess.Author, sess.Title, sess.Num)`（因 uploading 状态文件已存在，不得只删除状态文件；若 `chapters/NN` 目录仍存在，tombstone 也阻止 legacy 把它当 ready）；否则保存 `chapterState{Num: sess.Num, State: sess.Prev, Hash: sess.PrevHash, UpdatedAt: now}`；删除 session 文件、`stagingDir(uploadID)` 及其 `.old` 残留；若 `.old` 备份存在必须先按恢复逻辑把旧目录恢复回 `chapters/NN` 再清理，恢复失败则保留 `.old` 与 `uploading` 状态交由启动恢复，不得删除备份；调用 `recomputeBookTotalLocked(sess.Author, sess.Title)`（失败忽略/返回由调用方决定）。旧章节目录绝不触碰。
+  - `func (s *Server) recomputeBookTotalLocked(author, title string) error`：遍历 `data/library/<author>/<title>/chapters/*/meta.json`（读 `library.ChapterMeta`），仅当 `effectiveStateLocked == publish.StateReady` 时累加 `DurationSeconds`；读取存在则保留 `library.BookJSON` 的 `Author/Title/TTS`，设为重算后的 `TotalSeconds` 后用 `store.Save` 写回；若 `book.json` 不存在且没有任何章节目录/非 `absent` 状态记录则返回 nil（不为只剩 `absent` tombstone 的书造 `book.json`），否则缺失时以路径段为 `Author/Title` 创建。`off_shelf`/`uploading`/`absent` 章不计入总时长。
+  - `func (s *Server) recoverUploading()`（serve 启动清理）：加锁；扫描 `data/state/<author>/<title>/` 下规范 `%02d.json` 状态文件（章号从规范文件名解析，不用 JSON 内 `num`）；对 `State=="uploading"` 的记录按 `Prev`/`PrevHash` 回退：`Prev==""||Prev==absent` 写显式 tombstone `chapterState{Num: n, State: publish.StateAbsent, UpdatedAt: now}` 到规范 statePath（**不得删除状态文件**），否则写回 `State=Prev, Hash=PrevHash` 并清空 `Prev/PrevHash/UploadID`；删除 `data/uploads/*.json` 与 `data/staging` 下全部内容；最后对涉及的每本书 `recomputeBookTotalLocked`。**Task 5 扩展（由 Task 5 落地）**：Task 5 引入 `data/staging/<uploadId>.old` 备份后，启动清理必须先把 `data/staging` 中属于 `State=="uploading"` 记录的 `.old` 备份恢复回 `chapters/NN`（先移走可能已换入的新目标目录），再统一清理 `data/staging` 与 `data/uploads` 残留；若状态已是 `ready` 且残留 `.old`/暂存目录，则只删除残留、不推翻 ready。Task 5 扩展还负责把可解析的非规范状态文件名按文件名解析章号回退/写回规范 `%02d.json` 后隔离到 `.invalid`（见 Task 5 Interfaces）。扩展后的完整算法与崩溃测试见 Task 5 Interfaces/Steps。
   - `beginUpload` 校验与顺序：`validSegment(author/title)`、`num > 0` 否则 `*publish.APIError{422,"invalid_path"}`；`m.Hash` 必须是 64 位小写 hex 否则 422 `invalid_manifest` detail `["hash"]`；`publish.ValidateManifest(m.Files)`（缺必需→422 `missing_required_files`）；`publish.ContentHash(m.Files) == m.Hash` 否则 422 `invalid_manifest` detail `["hash"]`；清单 size 总和 ≤ `maxUploadSessionBytes` 否则 413 `chapter_too_large`；当前 session 数 ≥ `maxActiveUploads` 否则 429 `too_many_uploads`。稳定状态/哈希：已有状态为 `uploading` 时沿用其 `Prev/PrevHash`；已有非 uploading 状态用 `State/Hash`；无状态文件时若章节目录存在→`ready` 并尝试 `publish.BuildManifest` 取哈希（失败用 `""`），否则→`absent`、哈希 `""`。先删除同 `(author,title,num)` 的旧 session 文件、暂存目录及其 `.old` 残留（旧 `uploadId` 失效），再生成 16 字节随机 hex 的 `uploadId`、创建暂存目录、`store.Save` session，再 `store.Save` 状态；状态写入失败时清理 session 与暂存目录并返回错误。
 
 - [ ] **Step 1: 写失败测试** `internal/server/state_test.go`（关键用例与断言）
@@ -623,8 +623,14 @@ func TestBeginAbortRollsBack(t *testing.T) {
 				t.Fatalf("abort 后 state = %q, want %q", got, tc.prev)
 			}
 			if tc.prev == publish.StateAbsent {
-				if _, err := os.Stat(s.statePath(tc.author, tc.title, 1)); !os.IsNotExist(err) {
-					t.Fatalf("absent 不应留下状态文件: %v", err)
+				st, ok := s.readStateLocked(tc.author, tc.title, 1)
+				if !ok || st.State != publish.StateAbsent {
+					t.Fatalf("absent 应写 tombstone 状态文件: %+v ok=%v", st, ok)
+				}
+				// 即使章节目录意外存在，显式 tombstone 也不得回落 legacy ready
+				writeTestFile(t, filepath.Join(s.cfg.DataDir, "library", tc.author, tc.title, "chapters", "01", "audio.mp3"), []byte("ORPHAN"))
+				if got := s.effectiveState(tc.author, tc.title, 1); got != publish.StateAbsent {
+					t.Fatalf("absent tombstone 不得回落 legacy ready: %q", got)
 				}
 			} else {
 				st, ok := s.readStateLocked(tc.author, tc.title, 1)
@@ -798,8 +804,12 @@ func TestRecoverUploadingOnStartup(t *testing.T) {
 	if !ok || stB.State != publish.StateOffShelf || stB.Hash != "hB" {
 		t.Fatalf("B 应回退 off_shelf/hB: %+v", stB)
 	}
-	if _, err := os.Stat(s.statePath("作者", "书C", 1)); !os.IsNotExist(err) {
-		t.Fatalf("C 应回到 absent 并删状态文件: %v", err)
+	stC, ok := s.readStateLocked("作者", "书C", 1)
+	if !ok || stC.State != publish.StateAbsent {
+		t.Fatalf("C 应写回 absent tombstone 状态: %+v ok=%v", stC, ok)
+	}
+	if got := s.effectiveState("作者", "书C", 1); got != publish.StateAbsent {
+		t.Fatalf("C absent tombstone 不得回落 legacy ready: %q", got)
 	}
 	var bookAJSON, bookBJSON library.BookJSON
 	if !store.Load(filepath.Join(bookA, "book.json"), &bookAJSON) || bookAJSON.TotalSeconds != 12 {
@@ -835,11 +845,16 @@ func TestLegacyStateAndTotalRecompute(t *testing.T) {
 	if !store.Load(filepath.Join(bookDir, "book.json"), &b) || b.TotalSeconds != 12 {
 		t.Fatalf("旧数据总时长应重算为 12: %+v", b)
 	}
+	// 显式 absent tombstone 优先于 legacy 目录兼容
+	store.Save(s.statePath("作者", "书", 1), chapterState{Num: 1, State: publish.StateAbsent, UpdatedAt: time.Now()})
+	if got := s.effectiveState("作者", "书", 1); got != publish.StateAbsent {
+		t.Fatalf("显式 absent tombstone 不得回落 legacy ready: %q", got)
+	}
 }
 ```
 
 - [ ] **Step 2: 运行测试确认失败** — `go test ./internal/server/ -run 'Test(BeginAbortRollsBack|BeginRebeginInvalidatesOldUpload|TimeoutRollbackIdleAndTotal|RecoverUploadingOnStartup|LegacyStateAndTotalRecompute)'` → FAIL（`statePath`/`beginUpload` 等未定义）。
-- [ ] **Step 3: 实现状态层** `internal/server/state.go` — 按 Interfaces 实现 `validSegment`、`splitBookID`、路径辅助、读写状态、`effectiveState*`、`recomputeBookTotalLocked`。所有状态文件读写用 `internal/store`；删除文件用 `os.Remove` 并忽略不存在。
+- [ ] **Step 3: 实现状态层** `internal/server/state.go` — 按 Interfaces 实现 `validSegment`、`splitBookID`、路径辅助、读写状态、`effectiveState*`、`recomputeBookTotalLocked`。所有状态文件读写用 `internal/store`；回退到 `absent` 写显式 tombstone（不删状态文件），`effectiveStateLocked` 优先返回 `absent`；`clearStateLocked` 仅物理删除状态文件用于整本清理/测试清场，不用于回退 `absent`。
 - [ ] **Step 4: 实现会话与清理** `internal/server/uploads.go` — 按 Interfaces 实现 `beginUpload`、`touchUpload`、`abortUpload`、`checkActiveUploadLocked`、`rollbackSessionLocked`、`expireUploadsLocked`、`expireUploads`、`recoverUploading`。注意锁内调用 `expireUploadsLocked` 时不得再次加锁；`beginUpload` 校验失败不得写入任何状态/会话（原状态保持不变）。超时/失效 uploadId 统一按 404 `upload_not_found` 返回并先回退清理；`recoverUploading` 的 `.old` 备份恢复扩展由 Task 5 落地（Task 4 先实现基础清理，Task 5 修改 `uploads.go` 并补崩溃场景测试）。
 - [ ] **Step 5: 接入 `Server` 与 `New`** `internal/server/server.go` — 增加字段、在 `New` 中初始化缺省（`now: time.Now` 等）并在返回前调用 `s.recoverUploading()`。更新 `internal/server/state_test.go` 编译通过（本任务 `New` 仍为 4 参数）。
 - [ ] **Step 6: 跑测试确认通过** — `go test ./internal/server/ -run 'Test(BeginAbortRollsBack|BeginRebeginInvalidatesOldUpload|TimeoutRollbackIdleAndTotal|RecoverUploadingOnStartup|LegacyStateAndTotalRecompute)' -v` → PASS。
@@ -876,13 +891,15 @@ func TestLegacyStateAndTotalRecompute(t *testing.T) {
   - 步骤 2 rename 失败：`target` 未动、无备份；直接 `rollbackSessionLocked(sess, now)`（状态回退 Prev、删 session/staging/`.old` 残留）并返回 500 `replace_failed`。
   - 步骤 3 rename 失败：`target` 已移到 `backup`，`staging` 仍在；调用 `s.renamePath(backup, target)` 恢复旧目录；恢复成功则 `rollbackSessionLocked` 并返回 500 `replace_failed`；恢复失败则**不清理** `backup`、保留状态 `uploading`（仍为原 UploadID/Prev）并返回 500，交由下次启动的 `recoverUploading` 按 `.old` 备份恢复。
   - 步骤 4 保存 ready 失败：新 `target` 已就位且 `backup` 保存旧目录；先把新 `target` 移回 `staging`，否则删除新目标；再把 `backup` rename 回 `target` 恢复旧目录；恢复成功则 `rollbackSessionLocked(sess, now)`（状态记录仍是 `uploading` 时回退到 Prev/PrevHash，删 session/staging/`.old`）并返回 500 `replace_failed`；恢复失败则保留 `uploading` 状态与 `backup`，交由启动恢复。
+- 状态回退到 `absent` 的统一规则（Task 4/5 共用）：只要 `chapters/NN` 目录仍存在或状态文件曾存在，就必须向规范 `statePath(author,title,n)` 写入显式 tombstone `chapterState{Num: n, State: publish.StateAbsent, UpdatedAt: now}`，**不得只删除状态文件**；`effectiveStateLocked` 读到 `absent` 状态文件直接返回 `publish.StateAbsent`，不得回落 legacy `ready`。启动恢复/迁移时章号一律以规范状态文件名 `%02d.json` 解析出的 `n` 为准，不信任状态 JSON 里的 `num`（`rec.Num`/`st.Num`）或 `meta.json` 的 `num`。
 - 启动恢复 `recoverUploading`（Task 5 扩展；Task 4 的基础清理升级为下面的顺序）：
-  1. 加锁扫描 `data/state/<author>/<title>/<NN>.json`（其 `UploadID` 即对应 uploading session；必要时结合 `data/uploads/<uploadId>.json` 定位）。对每条 `State=="uploading"` 记录：取 `uid := rec.UploadID`、`backup := s.stagingDir(uid)+".old"`、`target := s.chapterDir(author,title,rec.Num)`。
-     - 若 `uid != ""` 且 `backup` 存在：若 `target` 存在（可能是替换后的新目录）先 `rename(target, stagingDir(uid)+".discard")`，再 `rename(backup, target)` 恢复旧版本；随后删除 `.discard`。恢复失败则保留 `backup` 与 `uploading` 记录不清理（下次启动重试）。
-     - 按 `Prev`/`PrevHash` 回退状态：`Prev==""||Prev==absent` 删除状态文件；否则写回 `chapterState{Num, State: Prev, Hash: PrevHash, UpdatedAt: now}`（清空 `Prev/PrevHash/UploadID`）。
-  2. 清理残留：删除 `data/staging` 下全部内容（含已 `ready` 但残留的 `<uid>.old`/暂存目录、无主上传目录、`.discard`）。若状态已是 `ready` 且有 `.old`/暂存残留，仅删除残留、不修改 `ready` 状态与当前 `target`。
-  3. 删除 `data/uploads/*.json` 全部 session 文件。
-  4. 对恢复/清理涉及的书（扫描到的状态记录所在书，以及删除前从残留 `data/uploads/*.json` session 读取到的 `Author/Title` 所属书）调用 `recomputeBookTotalLocked`。
+  1. 加锁扫描 `data/state/<author>/<title>/` 下的状态文件。**只从文件名解析章号**：文件名去掉 `.json` 得到数字串，解析为正整数 `n`；只有 `fmt.Sprintf("%02d.json", n) == name` 才是规范状态文件。定位目标目录用 `s.chapterDir(author, title, n)`，写回用规范 `s.statePath(author, title, n)`；**不得使用该 JSON 内的 `num`（`rec.Num`/`st.Num`）或 `meta.json` 的 `num`**。对每条规范状态文件：
+     - 若 `State=="uploading"`：取 `uid := rec.UploadID`、`backup := s.stagingDir(uid)+".old"`、`target := s.chapterDir(author, title, n)`；若 `uid != ""` 且 `backup` 存在，先把 `target`（可能是已替换的新目录）rename 到 `stagingDir(uid)+".discard"`，再把 `backup` rename 回 `target`；恢复失败则保留 `backup` 与 `uploading` 记录不清理（下次启动重试）。恢复/清理后按 `Prev`/`PrevHash` 回退：`Prev==""||Prev==absent` 写显式 tombstone `chapterState{Num: n, State: publish.StateAbsent, UpdatedAt: now}` 到规范 `statePath`（不得删除状态文件）；否则写回 `chapterState{Num: n, State: Prev, Hash: PrevHash, UpdatedAt: now}`（清空 `Prev`/`PrevHash`/`UploadID`）。
+     - 若 `State` 已是 `ready`/`off_shelf`：不修改状态文件与当前 `target`，仅按步骤 3 清理残留。
+  2. **非规范状态文件名（如 `1.json`/`001.json`）**：文件名数字串可解析为正整数 `n` 时，先按 `n` 读取并处理其状态：非 `uploading` 取其 `State`/`Hash`（含 `absent` tombstone）作为稳定状态；`uploading` 按步骤 1 的 `.old` 恢复/回退规则得到稳定状态（含 `absent` tombstone）。若规范 `statePath(author,title,n)` 不存在，则把稳定状态写入规范 `%02d.json`；若规范文件已存在，以规范文件为准、不覆盖。随后把原非规范文件 rename 隔离到 `data/state/<author>/<title>/.invalid/<原文件名>`（不得只隔离而丢失可解析的稳定状态）。文件名无法解析为正整数的（如 `abc.json`/`0.json`）直接 rename 到同一 `.invalid/`，不触碰章节状态/目录。`.invalid/` 不参与状态读取。
+  3. 清理残留：删除 `data/staging` 下全部内容（含已 `ready` 但残留的 `<uid>.old`/暂存目录、无主上传目录、`.discard`）。若状态已是 `ready` 且有 `.old`/暂存残留，仅删除残留、不修改 `ready` 状态与当前 `target`；清理不得删除规范状态文件（含 `absent` tombstone）。
+  4. 删除 `data/uploads/*.json` 全部 session 文件（删除前读取其 `Author/Title` 供步骤 5 重算；session 内 `Num` 不用于状态回退）。
+  5. 对恢复/清理涉及的书（扫描到的状态记录所在书，以及删除前从残留 `data/uploads/*.json` session 读取到的 `Author/Title` 所属书）调用 `recomputeBookTotalLocked`。
 - 校验失败后的回退复用 `rollbackSessionLocked(sess, now)`（仅当状态仍是该 session 的 `uploading`）；重算总时长失败不影响 422 返回（记录/忽略）。
 
 - [ ] **Step 1: 写失败测试** `internal/server/commit_test.go`（关键用例与断言）
@@ -1334,12 +1351,41 @@ func TestRecoverUploadingAfterReadyBeforeBackupDelete(t *testing.T) {
 		t.Fatalf("ready 残留清理后总时长应重算为 25: %+v", b)
 	}
 }
+
+func TestRecoverUploadingCanonicalFilenameTombstoneAndQuarantine(t *testing.T) {
+	s, _, bookDir := testServer(t)
+	// 非规范文件名 1.json：按文件名解析章号 1，稳定状态写回规范 01.json 后隔离
+	writeTestFile(t, filepath.Join(s.cfg.DataDir, "state", "作者", "书", "1.json"), []byte(`{"num":99,"state":"uploading","prev":"ready","prev_hash":"oldhash","upload_id":"u1"}`))
+	s.recoverUploading()
+	st, ok := s.readStateLocked("作者", "书", 1)
+	if !ok || st.State != publish.StateReady || st.Hash != "oldhash" {
+		t.Fatalf("非规范状态应按文件名解析章号写回规范 01.json: %+v ok=%v", st, ok)
+	}
+	if _, err := os.Stat(filepath.Join(s.cfg.DataDir, "state", "作者", "书", "1.json")); !os.IsNotExist(err) {
+		t.Fatalf("非规范状态文件应隔离: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(s.cfg.DataDir, "state", "作者", "书", ".invalid", "1.json")); err != nil {
+		t.Fatalf("非规范状态文件应移入 .invalid: %v", err)
+	}
+	// 回退到 absent 且章目录存在：按文件名章号写显式 tombstone，effectiveState 不得回落 legacy ready
+	ch2 := filepath.Join(bookDir, "chapters", "02")
+	writeTestFile(t, filepath.Join(ch2, "audio.mp3"), []byte("ORPHAN"))
+	store.Save(s.statePath("作者", "书", 2), chapterState{Num: 99, State: publish.StateUploading, Prev: publish.StateAbsent, UploadID: "u2"})
+	s.recoverUploading()
+	st2, ok := s.readStateLocked("作者", "书", 2)
+	if !ok || st2.State != publish.StateAbsent || st2.Num != 2 {
+		t.Fatalf("应写规范章号的 absent tombstone: %+v ok=%v", st2, ok)
+	}
+	if got := s.effectiveState("作者", "书", 2); got != publish.StateAbsent {
+		t.Fatalf("absent tombstone 不得回落 legacy ready: %q", got)
+	}
+}
 ```
 
-- [ ] **Step 2: 运行测试确认失败** — `go test ./internal/server/ -run 'Test(Commit|Stage)'` → FAIL（`stageUploadFile`/`commitUpload` 未定义）。
+- [ ] **Step 2: 运行测试确认失败** — `go test ./internal/server/ -run 'Test(Commit|Stage|RecoverUploading)'` → FAIL（`stageUploadFile`/`commitUpload` 未定义）。
 - [ ] **Step 3: 实现 `bookDir`/`chapterDir`/`bookJSONPath` 与流式暂存** `internal/server/commit.go`（前半）— `stageUploadFile` 用 `io.LimitReader(r, s.maxUploadFileBytes+1)` 同时写临时文件与 sha256，任何失败删除 `.part`；成功后 rename 并保存 session 的 `LastActiveAt`。所有内部路径先校验 `validSegment(uploadID)`（非法→422 `invalid_path`），`name` 由 `publish.IsAllowedFile` 兜底；`size_mismatch`/`hash_mismatch`/`file_not_in_manifest`/`invalid_sha256`/`manifest_mismatch` 均返回 422。
-- [ ] **Step 4: 实现 commit 全量校验、原子替换、失败恢复与启动恢复扩展** `internal/server/commit.go`（后半）与 `internal/server/uploads.go`/`state.go`/`server.go` — 按 Interfaces 实现 commit；`s.renamePath`/`s.saveStateFn` 支持测试注入、nil 时走 `os.Rename`/`store.Save`；`rollbackSessionLocked` 清理 `.old` 残留；`recoverUploading` 按 Interfaces 的扩展顺序先恢复 uploading 状态的 `.old` 备份、再清理 ready 残留/staging/uploads 并重算涉及书的总时长；同步补 Task 5 的替换失败与崩溃恢复测试。
-- [ ] **Step 5: 跑测试确认通过** — `go test ./internal/server/ -run 'Test(Commit|Stage)' -v` → PASS。
+- [ ] **Step 4: 实现 commit 全量校验、原子替换、失败恢复与启动恢复扩展** `internal/server/commit.go`（后半）与 `internal/server/uploads.go`/`state.go`/`server.go` — 按 Interfaces 实现 commit；`s.renamePath`/`s.saveStateFn` 支持测试注入、nil 时走 `os.Rename`/`store.Save`；`rollbackSessionLocked` 清理 `.old` 残留、回退 `absent` 写 tombstone；`recoverUploading` 按文件名规范章号处理 .old 恢复、非规范文件名迁移隔离、absent tombstone、ready 残留/staging/uploads 清理，并重算涉及书的总时长；同步补 Task 5 的替换失败与崩溃恢复测试。
+- [ ] **Step 5: 跑测试确认通过** — `go test ./internal/server/ -run 'Test(Commit|Stage|RecoverUploading)' -v` → PASS。
 - [ ] **Step 6: 提交** — `git add internal/server && git commit -m "feat(server): 暂存上传、commit 全量校验与原子替换"`。
 
 ### Task 6: 发布 HTTP API（Bearer 认证 + 五个冻结端点）
@@ -1362,7 +1408,7 @@ func TestRecoverUploadingAfterReadyBeforeBackupDelete(t *testing.T) {
     - `["uploads", uploadID, "abort"]` POST → `handlePublishAbort`
     - 其他路径 404 `not_found`。每个 handler 先校验作者/书名/uploadID/path 用 `validSegment`、章号 `strconv.Atoi` 后 >0，任一非法 → 422 `{"error":"invalid_path"}`。
   - `writePublishJSON(w, status, v any)`、`writePublishError(w, err error)`：`*publish.APIError` → 对应 `StatusCode`，body `publish.ErrorResponse{Error: e.Code, Detail: e.Detail}`；其他 error → 500 `{"error":"internal"}`。
-- `handlePublishBookStatus(author,title)`：锁内 `expireUploadsLocked(now)`；书不存在（`bookDir(author,title)` 目录不存在且 `data/state/<author>/<title>/` 下无状态文件）→ 404 `not_found`；否则返回 `publish.BookStatus`：`Chapters` 取「`chapters/` 目录中存在的章」∪「状态文件章号」，按 `Num` 升序，跳过 `effectiveStateLocked == publish.StateAbsent`；`Hash` 取状态记录 `Hash`，若为空且状态为 `ready` 则尝试 `publish.BuildManifest(chapterDir)` 的 `Hash`（失败用 `""`）；`Author`/`Title` 优先用 `book.json` 里的非空值，否则用 URL 段。
+- `handlePublishBookStatus(author,title)`：锁内 `expireUploadsLocked(now)`；书不存在（`bookDir(author,title)` 目录不存在且 `data/state/<author>/<title>/` 下没有 `uploading`/`ready`/`off_shelf` 状态文件；仅 `absent` tombstone 不算）→ 404 `not_found`；否则返回 `publish.BookStatus`：`Chapters` 取「`chapters/` 目录中存在的章」∪「规范状态文件章号」，按 `Num` 升序，跳过 `effectiveStateLocked == publish.StateAbsent`（含 `absent` tombstone）；`Hash` 取状态记录 `Hash`，若为空且状态为 `ready` 则尝试 `publish.BuildManifest(chapterDir)` 的 `Hash`（失败用 `""`）；`Author`/`Title` 优先用 `book.json` 里的非空值，否则用 URL 段。
 - `handlePublishBegin`：JSON body 用 `http.MaxBytesReader(w, r.Body, 1<<20)` + `json.NewDecoder` 解码为 `publish.ChapterManifest`（失败 422 `bad_request`）；调用 `s.beginUpload`；成功 200 `publish.BeginResponse{UploadID: sess.UploadID, State: publish.StateUploading}`。
 - `handlePublishUploadFile`：取 query `sha256`，调用 `s.stageUploadFile(uploadID, path, sha, r.Body)`；成功 200 JSON `{"path": path, "sha256": sha, "size": n}`。
 - `handlePublishCommit`：调用 `s.commitUpload(uploadID)`；成功 200 `publish.CommitResponse`。
@@ -1847,11 +1893,11 @@ func TestServeMinimalConfigBoots(t *testing.T) {
     type adminBooksReply struct{ Books []adminBook `json:"books"` }
     ```
 - 行为：
-  - **列表**：锁内先 `expireUploadsLocked(now)`；书集合 = `library.Scan` 的书 ∪ `data/state/<author>/<title>/` 下有状态文件的书（新书仅有 uploading 状态也要列出）；每本书的章节 = 章节目录 ∪ 状态文件章号，跳过 `absent`，按 `Num` 升序；`Title`/`Seconds` 优先从章节目录（或 uploading 时暂存的 `meta.json`）读 `library.ChapterMeta`，读不到标题用 `"第 N 章"`；`State` 为 `effectiveStateLocked`；`Hash` 取状态记录 `Hash`（legacy ready 时尝试 `publish.BuildManifest` 失败用空）；书的 `Author/Title/TotalSeconds` 优先读 `book.json`，不存在时用目录段与 0。按 `ID` 升序返回。
+  - **列表**：锁内先 `expireUploadsLocked(now)`；书集合 = `library.Scan` 的书 ∪ `data/state/<author>/<title>/` 下有非 `absent` 状态记录（`uploading`/`ready`/`off_shelf`）的书（新书仅有 uploading 状态也要列出；仅 `absent` tombstone 不算）；每本书的章节 = 章节目录 ∪ 规范状态文件章号，跳过 `absent`（含 tombstone），按 `Num` 升序；`Title`/`Seconds` 优先从章节目录（或 uploading 时暂存的 `meta.json`）读 `library.ChapterMeta`，读不到标题用 `"第 N 章"`；`State` 为 `effectiveStateLocked`；`Hash` 取状态记录 `Hash`（legacy ready 时尝试 `publish.BuildManifest` 失败用空）；书的 `Author/Title/TotalSeconds` 优先读 `book.json`，不存在时用目录段与 0。按 `ID` 升序返回。
   - **下架** `off-shelf`：锁内 `expireUploadsLocked`；`effectiveStateLocked == uploading` → 409 `chapter_uploading`；`absent`（无目录且无状态）→ 404 `not_found`；`ready` → 写状态 `chapterState{Num, State: publish.StateOffShelf, Hash: 原 hash（无则 BuildManifest 回退或 ""）, UpdatedAt: now}`，保留全部章节目录文件，`recomputeBookTotalLocked`，返回 200 `{"state": "off_shelf"}`。非 `ready` 且非 `uploading`（已是 `off_shelf`）→ 409（错误码实现定义，如 `invalid_state`；契约 §9.2，不做 200 幂等）。
   - **恢复** `restore`：`uploading` → 409 `chapter_uploading`；`absent` → 404；`off_shelf` → 写状态 `State: publish.StateReady`（保留原 hash），`recomputeBookTotalLocked`，返回 200 `{"state": "ready"}`。非 `off_shelf` 且非 `uploading`（已是 `ready`）→ 409（错误码实现定义，如 `invalid_state`；契约 §9.3，不做 200 幂等）。
   - **删除整本** `DELETE /books/{author}/{title}`：锁内 `expireUploadsLocked`；书目录与状态目录都不存在 → 404 `not_found`；扫描 `data/uploads/*.json`，对 `Author/Title` 匹配的 session 直接删除 session 文件、`stagingDir(id)`、`stagingDir(id)+".old"` 与 `.discard` 残留（不写回状态，整本正在删除）；`os.RemoveAll` 删除 `library/<author>/<title>` 与 `state/<author>/<title>`；若 `library/<author>` 目录变空则 `os.Remove`（`state/<author>` 同理）；成功返回 **204 No Content**（无响应体，不返回 `{"deleted":...}`）。
-  - **删除单章** `DELETE /books/{author}/{title}/chapters/{num}`：锁内 `expireUploadsLocked`；`uploading` → 409 `chapter_uploading`；`absent` 且目录不存在 → 404 `not_found`；删除章节目录 `library/<author>/<title>/chapters/NN`（`os.RemoveAll`）、删除该章状态文件、清理该书该章 session 与 `.old`/`.discard` 残留（若有，防御性）；`recomputeBookTotalLocked`；若书库中该书已无任何章节目录且状态目录下已无状态文件，则同时删除 `library/<author>/<title>` 与 `state/<author>/<title>`，并在作者目录空时删除作者目录；成功返回 **204 No Content**（无响应体，不返回 `{"deleted":...}`）。
+  - **删除单章** `DELETE /books/{author}/{title}/chapters/{num}`：锁内 `expireUploadsLocked`；`uploading` → 409 `chapter_uploading`；`absent` 且目录不存在 → 404 `not_found`；删除章节目录 `library/<author>/<title>/chapters/NN`（`os.RemoveAll`）、向规范 `statePath(author,title,num)` 写入显式 `absent` tombstone `chapterState{Num: num, State: publish.StateAbsent, UpdatedAt: now}`（**不得只删除状态文件**；章号取路由解析的 `num`）、清理该书该章 session 与 `.old`/`.discard` 残留（若有，防御性）；`recomputeBookTotalLocked`；若书库中该书已无任何章节目录且状态目录下除 `absent` tombstone 外没有任何状态记录，则同时删除 `library/<author>/<title>` 与 `state/<author>/<title>`（连同 tombstone），并在作者目录空时删除作者目录；成功返回 **204 No Content**（无响应体，不返回 `{"deleted":...}`）。
 
 - [ ] **Step 1: 写 httptest 维护 API 测试** `internal/server/admin_api_test.go`
 
@@ -1993,11 +2039,14 @@ func TestOffShelfRestoreAndDeleteChapter(t *testing.T) {
 	if _, err := os.Stat(ch1); !os.IsNotExist(err) {
 		t.Fatalf("章节目录没删: %v", err)
 	}
+	if stTomb, ok := s.readStateLocked("作者", "书", 1); !ok || stTomb.State != publish.StateAbsent {
+		t.Fatalf("删除单章应写 absent tombstone: %+v ok=%v", stTomb, ok)
+	}
 	store.Load(filepath.Join(bookDir, "book.json"), &bj)
 	if bj.TotalSeconds != 8 {
 		t.Fatalf("删章后总时长 = %v, want 8", bj.TotalSeconds)
 	}
-	// 删最后一章（先移除上传中的 03 状态，模拟只剩 02）→ 书一起清掉
+	// 删最后一章（先物理清除上传中的 03 状态，模拟只剩 02；clearStateLocked 仅测试清场，非回退 absent）→ 书一起清掉
 	if err := s.clearStateLocked("作者", "书", 3); err != nil {
 		t.Fatal(err)
 	}
@@ -2008,6 +2057,9 @@ func TestOffShelfRestoreAndDeleteChapter(t *testing.T) {
 	}
 	if _, err := os.Stat(bookDir); !os.IsNotExist(err) {
 		t.Fatalf("空书目录应清理: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(s.cfg.DataDir, "state", "作者", "书")); !os.IsNotExist(err) {
+		t.Fatalf("空书状态目录应清理: %v", err)
 	}
 }
 
@@ -2324,4 +2376,4 @@ func TestExampleConfigIsServeOnly(t *testing.T) {
 - **Spec 覆盖**：独立契约文档 `docs/superpowers/specs/2026-12-21-publish-contract.md`（及设计文档 5.3 摘要）的全部发布端点/维护端点/清单完整性/哈希算法/状态与错误码落在 Task 2–8；契约文档第 6 节（设计文档 5.4）状态机、超时与启动清理落在 Task 4–6；设计文档 5.5 播放页与维护页分离落在 Task 9–10；5.7 文档与配置落在 Task 11；设计文档第 6 节/契约变更顺序的公共 base `internal/publish`（含 HTTP 客户端与黄金向量测试）落在 Task 2–3，共享 `internal/jobs` 落在 Task 1；Task 1–3 先合入 `main`，服务端分支再从该 `main` 起做 Task 4–11。
 - **类型一致性**：`publish` 中常量/类型/方法签名在 Task 2–3 定义后，Task 4–8 只引用不改名；服务端内部 `chapterState`/`uploadSession`/`adminChapter`/`adminBook` 在 Task 4/5/8 定义并被后续任务复用。
 - **Review Focus 测试归属**：5 条风险分别由 Task 4（超时/启动清理/回退/重开）、Task 5（commit 校验失败与旧文件保留/原子替换/总时长）、Task 2/5/6/8（路径与白名单）、Task 7/8（旧数据、下架/恢复/删除与总时长）覆盖。
-- **契约对齐（状态码/提交恢复）**：非法书标识/章号/路径/白名单外文件名/哈希格式统一 422（`invalid_path`/`invalid_sha256` 等）；失效或超时 uploadId 统一 404 `upload_not_found`（移除 409 `upload_expired`）；abort 成功 200 返回 `{"state":"<回退后的状态>"}`（移除 204）；`uploading`/`off_shelf` 播放冲突仍为 409；维护 API 重复下架/恢复按契约返回 409，DELETE 整本/单章成功 204 无响应体。Task 5 落地 `data/staging/<uploadId>.old` 确定性备份与替换失败恢复，并扩展 `recoverUploading` 处理写 ready 前后崩溃；Task 4 注明该扩展由 Task 5 落地。
+- **契约对齐（状态码/提交恢复）**：非法书标识/章号/路径/白名单外文件名/哈希格式统一 422（`invalid_path`/`invalid_sha256` 等）；失效或超时 uploadId 统一 404 `upload_not_found`（移除 409 `upload_expired`）；abort 成功 200 返回 `{"state":"<回退后的状态>"}`（移除 204）；`uploading`/`off_shelf` 播放冲突仍为 409；维护 API 重复下架/恢复按契约返回 409，DELETE 整本/单章成功 204 无响应体。Task 5 落地 `data/staging/<uploadId>.old` 确定性备份与替换失败恢复，并扩展 `recoverUploading` 处理写 ready 前后崩溃；Task 4 注明该扩展由 Task 5 落地。回退到 `absent` 统一写显式 tombstone `{"state":"absent"}`（`effectiveStateLocked` 不回落 legacy `ready`），`recoverUploading` 从规范 `%02d.json` 文件名解析章号（不信任 JSON `num`/`meta.Num`），可解析的非规范状态文件名先写回规范状态再隔离到 `.invalid/`，无法解析的直接隔离。
