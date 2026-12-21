@@ -33,11 +33,7 @@ func runServe(cfgPath string) error {
 	if err != nil {
 		return err
 	}
-	deps, err := newDeps(cfg, nil)
-	if err != nil {
-		return err
-	}
-	srv := server.New(cfg, auth, web.FS, deps)
+	srv := server.New(cfg, auth, web.FS)
 
 	host, port, _ := net.SplitHostPort(cfg.Addr)
 	if host == "" || host == "0.0.0.0" || host == "::" {

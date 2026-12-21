@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/nzai/tingshu/internal/config"
-	"github.com/nzai/tingshu/internal/pipeline"
 )
 
 func testServer(t *testing.T) (*Server, *Authenticator, string) {
@@ -38,7 +37,7 @@ func testServer(t *testing.T) (*Server, *Authenticator, string) {
 		t.Fatal(err)
 	}
 	webFS := fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>ok</html>")}}
-	return New(cfg, auth, webFS, pipeline.Deps{}), auth, bookDir
+	return New(cfg, auth, webFS), auth, bookDir
 }
 
 func TestTokenExchangeSetsCookie(t *testing.T) {
@@ -140,8 +139,8 @@ func TestPathTraversalRejected(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/chapter?book=../../etc&n=1", nil)
 	req.AddCookie(&http.Cookie{Name: cookieName, Value: auth.Issue(time.Now())})
 	s.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("越界路径应 404，得到 %d", rec.Code)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("越界路径应 422 invalid_path，得到 %d (%s)", rec.Code, rec.Body.String())
 	}
 }
 

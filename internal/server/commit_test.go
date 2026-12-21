@@ -12,7 +12,6 @@ import (
 
 	"github.com/nzai/tingshu/internal/config"
 	"github.com/nzai/tingshu/internal/library"
-	"github.com/nzai/tingshu/internal/pipeline"
 	"github.com/nzai/tingshu/internal/publish"
 	"github.com/nzai/tingshu/internal/store"
 )
@@ -767,7 +766,7 @@ func TestRecoverQuarantinesCorruptUnparseableStateName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}})
 	if s.recoverErr == nil {
 		t.Fatal("损坏且文件名无法解析的状态文件应记录恢复错误")
 	}

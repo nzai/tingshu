@@ -30,8 +30,8 @@ func twoDigits(n int) string {
 	return string(rune('0'+n/10)) + string(rune('0'+n%10))
 }
 
-// newDeps 装配流水线依赖。add / rebuild / serve 三个命令以前各写一遍，
-// 现在只有这里一处（顺带保证三者的并发、ffmpeg 路径、默认引擎完全一致）。
+// newDeps 装配流水线依赖。add / rebuild 两个命令以前各写一遍，
+// 现在只有这里一处（顺带保证两者的并发、ffmpeg 路径、默认引擎完全一致）。
 func newDeps(cfg *config.Config, node func(phase string, ch, total, sub, subTotal int)) (pipeline.Deps, error) {
 	engines, err := tts.Build(cfg.TTS)
 	if err != nil {

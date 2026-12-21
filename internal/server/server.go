@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -12,9 +11,6 @@ import (
 	"time"
 
 	"github.com/nzai/tingshu/internal/config"
-	"github.com/nzai/tingshu/internal/jobs"
-	"github.com/nzai/tingshu/internal/pdf"
-	"github.com/nzai/tingshu/internal/pipeline"
 	"github.com/nzai/tingshu/internal/publish"
 )
 
@@ -23,9 +19,6 @@ type Server struct {
 	cfg     *config.Config
 	auth    *Authenticator
 	web     fs.FS
-	ext     *pdf.Extractor
-	deps    pipeline.Deps
-	jobs    *jobs.Jobs
 	logFile *os.File
 	logMu   sync.Mutex
 
@@ -42,15 +35,14 @@ type Server struct {
 }
 
 // New 建服务。
-func New(cfg *config.Config, auth *Authenticator, web fs.FS, deps pipeline.Deps) *Server {
+func New(cfg *config.Config, auth *Authenticator, web fs.FS) *Server {
 	s := &Server{
-		cfg: cfg, auth: auth, web: web, ext: pdf.NewRunner(cfg.Poppler), deps: deps,
+		cfg: cfg, auth: auth, web: web,
 		now:                   time.Now,
 		maxUploadFileBytes:    defaultMaxUploadFileBytes,
 		maxUploadSessionBytes: defaultMaxUploadSessionBytes,
 		maxActiveUploads:      defaultMaxActiveUploads,
 	}
-	s.jobs = jobs.NewJobs(filepath.Join(cfg.DataDir, "jobs"), s.runBuild)
 	if f, err := os.OpenFile(filepath.Join(cfg.DataDir, "access.log"),
 		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		s.logFile = f
@@ -72,28 +64,6 @@ func (s *Server) logf(format string, args ...any) {
 	fmt.Fprintf(s.logFile, format, args...)
 }
 
-// runBuild 在 worker 里跑一章：懒生成的实际执行点。
-func (s *Server) runBuild(ctx context.Context, job *jobs.Job) {
-	bookDir, ok := s.resolveBook(job.Book)
-	if !ok {
-		s.jobs.Finish(job, fmt.Errorf("书不存在"))
-		return
-	}
-	deps := s.deps
-	deps.Node = func(phase string, ch, total, sub, subTotal int) {
-		s.jobs.Progress(job, phase, ch, total, sub, subTotal)
-	}
-	opts := pipeline.Options{OnlyChapter: job.Chapter, From: job.From}
-	if job.Chapter == 0 {
-		// 整本任务：某章如果已经有更晚入队的单章任务，就跳过，交给那个任务做
-		opts.SkipChapter = func(num int) bool {
-			return s.jobs.HasPendingFor(job.Book, num, job.ID)
-		}
-	}
-	err := pipeline.Build(ctx, deps, bookDir, opts)
-	s.jobs.Finish(job, err)
-}
-
 // Handler 组装路由与中间件。
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -103,14 +73,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/chapter", s.handleChapter)
 	mux.HandleFunc("/api/audio", s.handleAudio)
 	mux.HandleFunc("/api/fig", s.handleFigure)
-	mux.HandleFunc("/api/engines", s.handleEngines)
-	mux.HandleFunc("/api/book", s.handleDeleteBook)
-	mux.HandleFunc("/api/books", s.handleUpload)
-	mux.HandleFunc("/api/build", s.handleBuild)
-	mux.HandleFunc("/api/regen", s.handleRegen)
-	mux.HandleFunc("/api/buildall", s.handleBuildAll)
-	mux.HandleFunc("/api/jobs", s.handleJobs)
-	mux.HandleFunc("/api/job", s.handleJob)
 
 	browser := s.withAuth(mux)
 	publishAPI := s.withBearer(http.HandlerFunc(s.publishRouter))

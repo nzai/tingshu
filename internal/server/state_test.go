@@ -12,7 +12,6 @@ import (
 
 	"github.com/nzai/tingshu/internal/config"
 	"github.com/nzai/tingshu/internal/library"
-	"github.com/nzai/tingshu/internal/pipeline"
 	"github.com/nzai/tingshu/internal/publish"
 	"github.com/nzai/tingshu/internal/store"
 )
@@ -301,7 +300,7 @@ func TestRecoverUploadingOnStartup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(cfg, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+	s := New(cfg, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}})
 	_ = s
 	stA, ok := s.readStateLocked("作者", "书A", 1)
 	if !ok || stA.State != publish.StateReady || stA.Hash != "hA" {
@@ -561,7 +560,7 @@ func TestRecoverInvalidPrevTreatedAsAbsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}})
 	st, ok := s.readStateLocked("作者", "书D", 1)
 	if !ok || st.State != publish.StateAbsent {
 		t.Fatalf("非法 Prev 应按 absent 写 tombstone: %+v ok=%v", st, ok)
@@ -882,7 +881,7 @@ func TestRecoverQuarantinesNonCanonicalStateName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}})
 	if s.recoverErr == nil {
 		t.Fatal("非规范状态文件名应记录错误")
 	}
@@ -984,7 +983,7 @@ func TestRecoverNonCanonicalPrevWithChapterDir(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+		s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}})
 		if got := s.effectiveState("作者", "书R", 1); got != publish.StateReady {
 			t.Fatalf("应按 ready，得到 %q", got)
 		}
@@ -1018,7 +1017,7 @@ func TestRecoverNonCanonicalPrevWithChapterDir(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+		s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}})
 		if got := s.effectiveState("作者", "书F", 1); got != publish.StateOffShelf {
 			t.Fatalf("非规范记录应回退为 off_shelf，得到 %q（不能是 legacy ready）", got)
 		}
@@ -1052,7 +1051,7 @@ func TestRecoverNonCanonicalPrevWithChapterDir(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+		s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}})
 		if got := s.effectiveState("作者", "书G", 1); got != publish.StateAbsent {
 			t.Fatalf("Prev=absent 应按 absent，得到 %q", got)
 		}
@@ -1079,7 +1078,7 @@ func TestRecoverUnparseableStateNameOnlyQuarantined(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}})
 	if s.recoverErr == nil {
 		t.Fatal("无法解析的状态文件名应记录错误")
 	}
@@ -1201,7 +1200,7 @@ func TestRecoverNonCanonicalDoesNotOverwriteCanonical(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}})
 	if s.recoverErr == nil {
 		t.Fatal("非规范状态文件应记录错误")
 	}
@@ -1237,7 +1236,7 @@ func TestRecoverNonCanonicalWriteFailureKeepsOriginal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}})
 	if s.recoverErr == nil {
 		t.Fatal("规范写入失败应记录错误")
 	}
@@ -1267,7 +1266,7 @@ func TestRecoverNonUploadingNonCanonicalMigrates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}})
 	if s.recoverErr == nil {
 		t.Fatal("非规范状态文件应记录错误")
 	}
