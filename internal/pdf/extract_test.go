@@ -2,11 +2,11 @@ package pdf
 
 import (
 	"context"
-	"strings"
 	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nzai/tingshu/internal/config"
@@ -14,7 +14,7 @@ import (
 
 func TestCleanPageJoinsChineseLines(t *testing.T) {
 	raw := "这一行没写完，\n接着在下一行继续。\n\n另起一段。\n"
-	got := CleanPage(raw)
+	got := CleanPageWithHeaders(raw, nil)
 	want := "这一行没写完，接着在下一行继续。\n\n另起一段。"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
@@ -37,7 +37,7 @@ func TestCleanPageDropsPageNumbersAndHeaders(t *testing.T) {
 
 func TestCleanPageKeepsEnglishWordsSeparated(t *testing.T) {
 	raw := "price\nearnings ratio\nof 12\n"
-	got := CleanPage(raw)
+	got := CleanPageWithHeaders(raw, nil)
 	if !strings.Contains(got, "price earnings ratio of 12") {
 		t.Fatalf("英文行合并要补空格: %q", got)
 	}

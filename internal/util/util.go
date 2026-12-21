@@ -5,8 +5,6 @@
 package util
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"strings"
 )
@@ -40,10 +38,4 @@ func Truncate(s string, n int) string {
 		return s
 	}
 	return s[:n] + "…"
-}
-
-// ShortHash 取内容哈希前 8 字节，用作缓存键。
-func ShortHash(data []byte) string {
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:8])
 }

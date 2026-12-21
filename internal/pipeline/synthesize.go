@@ -1,8 +1,8 @@
 package pipeline
 
 import (
-	"fmt"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -222,10 +222,6 @@ func Synthesize(ctx context.Context, eng tts.Engine, in SynthInput) (SynthOutput
 				in.OnChunk(doneChunks, len(chunks))
 			}
 			mu.Unlock()
-			if os.Getenv("TINGSHU_DEBUG_TTS") != "" {
-				cps := float64(len([]rune(chunk))) / dur
-				fmt.Fprintf(os.Stderr, "[tts] chunk %02d  %3d字  %6.1fs  %4.1f 字/秒\n", i, len([]rune(chunk)), dur, cps)
-			}
 		}(i, chunk)
 	}
 	wg.Wait()
@@ -357,7 +353,6 @@ func WriteCues(path string, cues []Cue) error {
 func WriteAlign(path string, spans []AlignSpan) error {
 	return store.Save(path, spans)
 }
-
 
 // ParseRate 把 "+8%" / "-5%" 解析成 1.08 / 0.95；解析不出来就返回 0（表示不处理）。
 func ParseRate(rate string) float64 {

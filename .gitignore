@@ -6,6 +6,7 @@
 data/
 bin/
 config.yaml
+__pycache__/
 
 # --- Go 通用（保留 GitHub 模板部分）---
 # Binaries for programs and plugins

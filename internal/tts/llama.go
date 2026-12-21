@@ -127,29 +127,3 @@ func (e *LlamaEngine) post(ctx context.Context, payload []byte, contentType stri
 	}
 	return data, nil
 }
-
-// rateToSpeed 把 "+8%" / "-10%" 换成 1.08 / 0.90。
-func rateToSpeed(rate string) (string, bool) {
-	r := strings.TrimSpace(rate)
-	if r == "" || r == "+0%" {
-		return "", false
-	}
-	sign := 1.0
-	switch r[0] {
-	case '+':
-		r = r[1:]
-	case '-':
-		sign = -1
-		r = r[1:]
-	default:
-		return "", false
-	}
-	if !strings.HasSuffix(r, "%") {
-		return "", false
-	}
-	var pct float64
-	if _, err := fmt.Sscanf(strings.TrimSuffix(r, "%"), "%f", &pct); err != nil {
-		return "", false
-	}
-	return fmt.Sprintf("%.2f", 1+sign*pct/100), true
-}

@@ -1,19 +1,18 @@
 package naming
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
 
 func TestClean(t *testing.T) {
 	cases := map[string]string{
-		"Think: Trade?":          "Think： Trade？",
-		"a/b\\c":                 "a／b＼c",
-		"  spaced  ":             "spaced",
-		"ends.with.dot.":         "ends.with.dot",
-		"CON":                    "_CON",
-		"":                       "未命名-",
+		"Think: Trade?":         "Think： Trade？",
+		"a/b\\c":                "a／b＼c",
+		"  spaced  ":            "spaced",
+		"ends.with.dot.":        "ends.with.dot",
+		"CON":                   "_CON",
+		"":                      "未命名-",
 		"行\n换行":                 "行换行",
 		strings.Repeat("啊", 40): strings.Repeat("啊", 25) + "…",
 	}
@@ -45,13 +44,5 @@ func TestCleanNormalizesNFC(t *testing.T) {
 	decomposed := "Cafe\u0301"
 	if got := Clean(decomposed); got != "Café" {
 		t.Errorf("got %q, want Café", got)
-	}
-}
-
-func TestBookDir(t *testing.T) {
-	got := BookDir("Mark Minervini", "Think: Trade?")
-	want := "Mark Minervini" + string(os.PathSeparator) + "Think： Trade？"
-	if got != want {
-		t.Errorf("got %q, want %q", got, want)
 	}
 }

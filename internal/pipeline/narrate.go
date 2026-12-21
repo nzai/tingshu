@@ -2,9 +2,9 @@ package pipeline
 
 import (
 	"context"
-	"github.com/nzai/tingshu/internal/pdf"
 	"encoding/json"
 	"fmt"
+	"github.com/nzai/tingshu/internal/pdf"
 	"sort"
 	"strings"
 )

@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/nzai/tingshu/internal/config"
@@ -136,6 +135,3 @@ func (r *Runner) scpFrom(ctx context.Context, remote, local string) error {
 	}
 	return nil
 }
-
-// ParseRate 只是给测试用的占位，避免这个包依赖 pipeline。
-func itoa(i int) string { return strconv.Itoa(i) }

@@ -10,6 +10,7 @@ import (
 	"github.com/nzai/tingshu/internal/library"
 	"github.com/nzai/tingshu/internal/pdf"
 	"github.com/nzai/tingshu/internal/pipeline"
+	"github.com/nzai/tingshu/internal/store"
 	"github.com/spf13/cobra"
 )
 
@@ -52,7 +53,7 @@ func newTOCCmd(cfgPath *string) *cobra.Command {
 			for _, r := range ranges {
 				metaPath := filepath.Join(dir, "chapters", library.ChapterDirName(r.Num), "meta.json")
 				var m library.ChapterMeta
-				if !storeLoad(metaPath, &m) {
+				if !store.Load(metaPath, &m) {
 					continue
 				}
 				if strings.TrimSpace(m.Title) != "" && !force {
@@ -63,7 +64,7 @@ func newTOCCmd(cfgPath *string) *cobra.Command {
 					// 还没生成音频的章节，页码也一并按新目录修正
 					m.Pages = [2]int{r.StartPage, r.EndPage}
 				}
-				if err := storeSave(metaPath, m); err != nil {
+				if err := store.Save(metaPath, m); err != nil {
 					return err
 				}
 			}

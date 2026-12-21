@@ -6,7 +6,6 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
-
 )
 
 // exitError 让命令自己决定退出码：2 = 参数问题，3 = 目标已存在。

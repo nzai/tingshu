@@ -17,9 +17,9 @@ import (
 
 // Server 把书库、认证与静态前端拼成一个 http.Handler。
 type Server struct {
-	cfg  *config.Config
-	auth *Authenticator
-	web  fs.FS
+	cfg     *config.Config
+	auth    *Authenticator
+	web     fs.FS
 	ext     *pdf.Extractor
 	deps    pipeline.Deps
 	jobs    *Jobs
@@ -29,7 +29,7 @@ type Server struct {
 // New 建服务。
 func New(cfg *config.Config, auth *Authenticator, web fs.FS, deps pipeline.Deps) *Server {
 	s := &Server{cfg: cfg, auth: auth, web: web, ext: pdf.NewRunner(cfg.Poppler), deps: deps}
-	s.jobs = NewJobs(deps, filepath.Join(cfg.DataDir, "jobs"), s.runBuild)
+	s.jobs = NewJobs(filepath.Join(cfg.DataDir, "jobs"), s.runBuild)
 	if f, err := os.OpenFile(filepath.Join(cfg.DataDir, "access.log"),
 		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		s.logFile = f
@@ -64,7 +64,6 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/", s.handleIndex)
-	mux.HandleFunc("/theme", s.handleThemePage)
 	mux.HandleFunc("/api/library", s.handleLibrary)
 	mux.HandleFunc("/api/chapter", s.handleChapter)
 	mux.HandleFunc("/api/audio", s.handleAudio)
@@ -131,11 +130,6 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 		}
 		http.Error(w, "需要登录：用带 ?token= 的地址打开一次", http.StatusUnauthorized)
 	})
-}
-
-// handleThemePage 把旧链接（换肤曾经是独立整页）带回主界面。
-func (s *Server) handleThemePage(w http.ResponseWriter, r *http.Request) {
-	http.Redirect(w, r, "/", http.StatusFound)
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {

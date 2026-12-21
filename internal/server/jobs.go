@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
-
-	"github.com/nzai/tingshu/internal/pipeline"
 )
 
 // Job 是一章的生成任务。
@@ -45,13 +43,12 @@ type Jobs struct {
 	m     map[string]*Job
 	ch    chan *Job
 	run   func(context.Context, *Job)
-	deps  pipeline.Deps
 	state string
 }
 
 // NewJobs 建队列并启动 worker。
-func NewJobs(deps pipeline.Deps, stateDir string, run func(context.Context, *Job)) *Jobs {
-	j := &Jobs{m: map[string]*Job{}, ch: make(chan *Job, 16), run: run, deps: deps, state: stateDir}
+func NewJobs(stateDir string, run func(context.Context, *Job)) *Jobs {
+	j := &Jobs{m: map[string]*Job{}, ch: make(chan *Job, 16), run: run, state: stateDir}
 	j.loadStale()
 	go j.worker()
 	return j
@@ -273,12 +270,6 @@ func (j *Jobs) touch(job *Job) {
 	job.Updated = time.Now()
 	j.m[job.ID] = job
 	j.persist(job)
-}
-
-// Update 让流水线的进度回调写进任务里。
-func (j *Jobs) Update(job *Job, phase string) {
-	job.Phase = phase
-	j.touch(job)
 }
 
 // Active 列出还没结束的任务（前端用来显示进度与 ETA）。

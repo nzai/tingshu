@@ -8,8 +8,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nzai/tingshu/internal/config"
-	"github.com/nzai/tingshu/internal/pipeline"
 	"github.com/nzai/tingshu/internal/library"
+	"github.com/nzai/tingshu/internal/pipeline"
 )
 
 func newRebuildCmd(cfgPath *string) *cobra.Command {

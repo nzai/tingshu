@@ -23,10 +23,10 @@ type ChapterRange struct {
 }
 
 var (
-	tocLine     = regexp.MustCompile(`(?i)^\s*CHAPTER\s+(\d+)\s+(.+?)\s+(\d{1,3})\s*$`)
+	tocLine = regexp.MustCompile(`(?i)^\s*CHAPTER\s+(\d+)\s+(.+?)\s+(\d{1,3})\s*$`)
 	// 没有 "CHAPTER" 字样的目录：`1   Financial Machine Learning as a Distinct Subject   3`
 	// 排除小节行（1.1 / 2.3.1）与罗马数字页码。
-	tocNumLine  = regexp.MustCompile(`^(\d{1,2})[ \t]+([A-Z][^\t]*?)[ \t]{2,}(\d{1,3})[ \t]*$`)
+	tocNumLine = regexp.MustCompile(`^(\d{1,2})[ \t]+([A-Z][^\t]*?)[ \t]{2,}(\d{1,3})[ \t]*$`)
 	// 章名折行（标题占两行、页码在第二行）时，先记住章号和首行
 	tocNumOnly  = regexp.MustCompile(`^(\d{1,2})[ \t]+([A-Z][^\t]{3,})$`)
 	headerLine  = regexp.MustCompile(`(?i)^\s*CHAPTER\s+(\d+)\s+.*?(\d{1,3})\s*$`)

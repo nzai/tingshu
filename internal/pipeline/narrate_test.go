@@ -155,7 +155,7 @@ type recordingChatter struct{ lastUser string }
 
 func (r *recordingChatter) Chat(_ context.Context, _, user string) (string, error) {
 	r.lastUser = user
-	return "TITLE: 标题\n\n正文。" , nil
+	return "TITLE: 标题\n\n正文。", nil
 }
 
 func TestNarrateUsesRealBookTitleAndPages(t *testing.T) {

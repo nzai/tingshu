@@ -67,11 +67,6 @@ var (
 	cjkSpaces      = regexp.MustCompile(`([\p{Han}])\s+([\p{Han}])`)
 )
 
-// CleanPage 把 pdftotext 的一页整理成连续正文（不含页眉判定）。
-func CleanPage(raw string) string {
-	return CleanPageWithHeaders(raw, nil)
-}
-
 // CleanPageWithHeaders 额外丢掉与 headers 完全相同的行（运行页眉）。
 func CleanPageWithHeaders(raw string, headers []string) string {
 	drop := make(map[string]bool, len(headers))

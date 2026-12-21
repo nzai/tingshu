@@ -1,11 +1,11 @@
 package main
 
 import (
-	"time"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 

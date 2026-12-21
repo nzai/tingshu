@@ -1,10 +1,8 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -149,14 +147,3 @@ func (s *Server) handleJob(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSONReply(w, job)
 }
-
-func writeJSONFile(path string, v any) error {
-	raw, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, append(raw, '\n'), 0o644)
-}
-
-var _ = fmt.Sprintf
-var _ = context.Background

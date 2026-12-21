@@ -41,11 +41,11 @@ func newAlignASRCmd(cfgPath *string) *cobra.Command {
 			}
 			chDir := filepath.Join(dir, "chapters", fmt.Sprintf("%02d", num))
 			var cues []pipeline.Cue
-			if !storeLoad(filepath.Join(chDir, "cues.json"), &cues) {
+			if !store.Load(filepath.Join(chDir, "cues.json"), &cues) {
 				return fmt.Errorf("读不到 cues.json：%s", chDir)
 			}
 			var meta library.ChapterMeta
-			_ = storeLoad(filepath.Join(chDir, "meta.json"), &meta)
+			_ = store.Load(filepath.Join(chDir, "meta.json"), &meta)
 
 			audioPath := filepath.Join(chDir, "audio.mp3")
 			r := &asr.Runner{Cfg: cfg.ASR, FFmpeg: cfg.FFmpeg.FFmpeg}

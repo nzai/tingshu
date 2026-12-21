@@ -1,15 +1,16 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
 
+	"github.com/nzai/tingshu/internal/config"
 	"github.com/nzai/tingshu/internal/library"
 	"github.com/nzai/tingshu/internal/pipeline"
+	"github.com/nzai/tingshu/internal/store"
 )
 
 func newVerifyCmd(cfgPath *string) *cobra.Command {
@@ -29,11 +30,11 @@ func runVerify(cfgPath, bookID string) error {
 	if bookID == "" {
 		return fmt.Errorf("必须给 --book <作者>/<书名>")
 	}
-	dataDir, err := loadConfig(cfgPath)
+	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return err
 	}
-	dir, found := library.ResolveBook(dataDir, bookID)
+	dir, found := library.ResolveBook(cfg.DataDir, bookID)
 	if !found {
 		return fmt.Errorf("找不到这本书：%s", bookID)
 	}
@@ -49,11 +50,11 @@ func runVerify(cfgPath, bookID string) error {
 		var src []struct{ Text string }
 		var spans []pipeline.AlignSpan
 		var meta library.ChapterMeta
-		readJSON(filepath.Join(chDir, "source.json"), &src)
-		readJSON(filepath.Join(chDir, "align.json"), &spans)
-		readJSON(filepath.Join(chDir, "meta.json"), &meta)
+		store.Load(filepath.Join(chDir, "source.json"), &src)
+		store.Load(filepath.Join(chDir, "align.json"), &spans)
+		store.Load(filepath.Join(chDir, "meta.json"), &meta)
 		var cues []pipeline.Cue
-		readJSON(filepath.Join(chDir, "cues.json"), &cues)
+		store.Load(filepath.Join(chDir, "cues.json"), &cues)
 
 		good, coverage, gap := pipeline.SyncQuality(spans, len(src), len(cues))
 		sync := "ok"
@@ -64,7 +65,9 @@ func runVerify(cfgPath, bookID string) error {
 			sync = "partial"
 		}
 		meta.Sync = sync
-		writeJSONFile(filepath.Join(chDir, "meta.json"), meta)
+		if err := store.Save(filepath.Join(chDir, "meta.json"), meta); err != nil {
+			return err
+		}
 		if sync == "ok" {
 			ok++
 		}
@@ -72,20 +75,4 @@ func runVerify(cfgPath, bookID string) error {
 	}
 	fmt.Printf("\nsync ok: %d/%d\n", ok, len(entries))
 	return nil
-}
-
-func readJSON(path string, v any) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	_ = json.Unmarshal(raw, v)
-}
-
-func readDataDir(cfgPath string) string {
-	cfg, err := loadConfig(cfgPath)
-	if err != nil {
-		return "./data"
-	}
-	return cfg
 }

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"os"
 	"time"
 
 	"github.com/nzai/tingshu/internal/asr"
@@ -10,7 +8,6 @@ import (
 	"github.com/nzai/tingshu/internal/llm"
 	"github.com/nzai/tingshu/internal/pdf"
 	"github.com/nzai/tingshu/internal/pipeline"
-	"github.com/nzai/tingshu/internal/store"
 	"github.com/nzai/tingshu/internal/tts"
 )
 
@@ -31,22 +28,6 @@ func twoDigits(n int) string {
 		return "0" + string(rune('0'+n))
 	}
 	return string(rune('0'+n/10)) + string(rune('0'+n%10))
-}
-
-func loadConfig(path string) (string, error) {
-	cfg, err := config.Load(path)
-	if err != nil {
-		return "", err
-	}
-	return cfg.DataDir, nil
-}
-
-func writeJSONFile(path string, v any) error {
-	raw, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, append(raw, '\n'), 0o644)
 }
 
 // newDeps 装配流水线依赖。add / rebuild / serve 三个命令以前各写一遍，
@@ -76,9 +57,3 @@ func newDeps(cfg *config.Config, node func(phase string, ch, total, sub, subTota
 		Node:    node,
 	}, nil
 }
-
-// storeLoad 是 store.Load 的薄别名，供 cmd 层少写一个 import。
-func storeLoad(path string, v any) bool { return store.Load(path, v) }
-
-// storeSave 让 cmd 层不必再 import store。
-func storeSave(path string, v any) error { return store.Save(path, v) }

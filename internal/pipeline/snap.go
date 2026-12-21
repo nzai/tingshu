@@ -55,7 +55,11 @@ func SnapCues(ctx context.Context, ffmpeg, audioPath string, cues []Cue) []Cue {
 	if len(centers) == 0 {
 		return cues
 	}
+	return snapCuesToCenters(cues, centers)
+}
 
+// snapCuesToCenters 是吸附的纯逻辑部分（不碰 ffmpeg，方便单测）。
+func snapCuesToCenters(cues []Cue, centers []float64) []Cue {
 	const window = 1.2
 	const minGap = 0.30
 	for i := 1; i < len(cues); i++ {

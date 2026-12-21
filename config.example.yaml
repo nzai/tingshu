@@ -3,7 +3,7 @@ addr: 127.0.0.1:3999
 data_dir: ./data
 
 auth:
-  token: ""              # 留空 = 启动时随机生成并打印到日志
+  token: ""              # 留空 = 首次启动生成 data/.token 并打印在启动日志里
   cookie_ttl: 2160h      # 90 天
 
 llm:
@@ -17,11 +17,21 @@ llm:
 
 tts:
   default_engine: edge
+  default_voice: zh-CN-YunxiNeural
+  default_rate: "+8%"
   workers: 2             # 全局并发上限，别超过 2
   engines:
     - id: edge
       type: exec
-      command: [/home/peter/projects/.audiobook/venv/bin/python, tools/edge_bridge.py]
+      # 需要装了 edge-tts 的 python；路径换成你自己的
+      command: [python3, tools/edge_bridge.py]
+    # 本地克隆引擎（llama.cpp + Qwen3-TTS，llama-server 需先手动启动在 9931）
+    # - id: qwen
+    #   type: llama_tts
+    #   base_url: http://127.0.0.1:9931
+    #   speaker_ref: data/voice/mark-12s.mp3   # 参考音频，决定音色
+    #   lang: zh
+    #   label: Mark 克隆
     # 第三方引擎示例：
     # - id: my-cloud
     #   type: exec
@@ -29,13 +39,14 @@ tts:
     # - id: some-http
     #   type: http
     #   base_url: http://127.0.0.1:5055
-    # 本地克隆引擎（llama.cpp + Qwen3-TTS；需要先手动启动台式机的 start-tts.ps1）：
-    # - id: coco
-    #   type: llama_tts
-    #   base_url: http://127.0.0.1:9931
-    #   speaker_ref: data/voice/coco-12s.mp3   # 参考音频
-    #   lang: zh
-    #   label: coco 童声
+
+# 可选：把生成的音频交给另一台机器上的 whisper.cpp 做强制对齐（靠 ssh/scp）
+asr:
+  enabled: false
+  ssh_host: desktop
+  work_dir: 'D:\ai\projects\whisper'
+  whisper_cli: 'D:\ai\projects\whisper\bin\Release\whisper-cli.exe'
+  model: 'D:\ai\python\models\whisper\ggml-large-v3-turbo-q5_0.bin'
 
 limits:
   upload_mb: 300

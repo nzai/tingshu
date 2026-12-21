@@ -55,10 +55,10 @@ type Auth struct {
 
 // LLM 指向一个 OpenAI 兼容端点。
 type LLM struct {
-	BaseURL     string        `yaml:"base_url"`
-	APIKey      string        `yaml:"api_key"`
-	Model       string        `yaml:"model"`
-	VisionModel string        `yaml:"vision_model"`
+	BaseURL     string   `yaml:"base_url"`
+	APIKey      string   `yaml:"api_key"`
+	Model       string   `yaml:"model"`
+	VisionModel string   `yaml:"vision_model"`
 	MaxTokens   int      `yaml:"max_tokens"`
 	Temperature float64  `yaml:"temperature"`
 	Timeout     Duration `yaml:"timeout"`

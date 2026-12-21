@@ -406,12 +406,12 @@ function renderThemePreview() {
         <div style="border-top:1px solid var(--line);background:var(--sub);color:var(--fg);padding:8px 14px">
           <div style="font-size:11.5px;color:var(--fg);opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-bottom:6px">这个问题听起来很虚，其实特别实在——你得先知道这家公司做什么生意。</div>
           <div style="display:flex;align-items:center;gap:8px">
-            <button style="background:var(--btn);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:11px">−15s</button>
             <button style="background:var(--btn);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:11px">▶</button>
             <div style="flex:1;height:3px;border-radius:3px;background:var(--line);position:relative">
               <i style="position:absolute;left:0;top:0;bottom:0;width:38%;background:var(--accent);border-radius:3px;display:block"></i>
             </div>
             <span style="font-size:11px;color:var(--dim)">06:12 / 29:29</span>
+            <span style="font-size:11px;color:var(--dim)">🔊</span>
           </div>
         </div>
       </div>

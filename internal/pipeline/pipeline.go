@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nzai/tingshu/internal/asr"
 	"github.com/nzai/tingshu/internal/audio"
 	"github.com/nzai/tingshu/internal/library"
 	"github.com/nzai/tingshu/internal/llm"
 	"github.com/nzai/tingshu/internal/pdf"
-	"github.com/nzai/tingshu/internal/asr"
 	"github.com/nzai/tingshu/internal/store"
 	"github.com/nzai/tingshu/internal/tts"
 
@@ -35,11 +35,11 @@ type Deps struct {
 	TTS     tts.Engine
 	Engines map[string]tts.Engine
 	// ASR 可选：用台式机的 whisper 转写生成的音频，把字幕时间改成实测值。
-	ASR *asr.Runner
-	Workers  int
-	FFmpeg   string
-	FFprobe  string
-	Node     func(phase string, chapter, total, sub, subTotal int) // 进度回调，可为 nil
+	ASR     *asr.Runner
+	Workers int
+	FFmpeg  string
+	FFprobe string
+	Node    func(phase string, chapter, total, sub, subTotal int) // 进度回调，可为 nil
 }
 
 // Options 控制从哪一步开始、只跑哪一章。
@@ -349,7 +349,7 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 			OnChunk: func(done, total int) {
 				report("synthesizing", ch.Num, done, total)
 			},
-			Pronounce: loadPronounce(bookDir),
+			Pronounce:  loadPronounce(bookDir),
 			OutMP3:     audioPath,
 			Workers:    deps.Workers,
 			ChunkLimit: 450,
@@ -359,14 +359,13 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 			return err
 		}
 		if out.CueSource == "estimated" {
-			// 引擎没给句边界（例如本地克隆引擎）：先按停顿粗调
-			out.Cues = SnapCues(ctx, deps.FFmpeg, audioPath, out.Cues)
-			// 再让 ASR 把每句的起止时间测出来（更准，还能发现漏念的段落）
+			// 引擎没给句边界（例如本地克隆引擎）：让 ASR 把每句的起止时间测出来
+			aligned := false
 			if deps.ASR != nil {
 				segs, err := deps.ASR.Transcribe(ctx, audioPath)
 				switch {
 				case err != nil:
-					fmt.Fprintf(os.Stderr, "警告: ASR 对齐失败，保留估算时间轴: %v\n", err)
+					fmt.Fprintf(os.Stderr, "警告: ASR 对齐失败，回退到静音吸附: %v\n", err)
 				case len(segs) > 0:
 					sents := make([]string, len(out.Cues))
 					for i := range out.Cues {
@@ -381,7 +380,12 @@ func runChapter(ctx context.Context, deps Deps, bookDir string, meta *library.Bo
 					out.Cues[0].Start = 0
 					out.Cues[len(out.Cues)-1].End = out.TotalSeconds
 					out.CueSource = "asr"
+					aligned = true
 				}
+			}
+			if !aligned {
+				// ASR 没配或失败：退回按停顿粗调（比纯按字数准一点）
+				out.Cues = SnapCues(ctx, deps.FFmpeg, audioPath, out.Cues)
 			}
 		}
 		report("synthesizing", ch.Num, len(out.Cues), len(out.Cues))

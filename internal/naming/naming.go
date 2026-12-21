@@ -6,7 +6,6 @@ package naming
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -62,11 +61,6 @@ func Clean(s string) string {
 		s = cutUTF8(s, maxBytes-3) + "…"
 	}
 	return s
-}
-
-// BookDir 返回 <作者>/<书名>，两段都先 Clean。用系统分隔符。
-func BookDir(author, title string) string {
-	return Clean(author) + string(os.PathSeparator) + Clean(title)
 }
 
 func cutUTF8(s string, n int) string {
