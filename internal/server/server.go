@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nzai/tingshu/internal/config"
+	"github.com/nzai/tingshu/internal/jobs"
 	"github.com/nzai/tingshu/internal/pdf"
 	"github.com/nzai/tingshu/internal/pipeline"
 )
@@ -22,14 +23,14 @@ type Server struct {
 	web     fs.FS
 	ext     *pdf.Extractor
 	deps    pipeline.Deps
-	jobs    *Jobs
+	jobs    *jobs.Jobs
 	logFile *os.File
 }
 
 // New 建服务。
 func New(cfg *config.Config, auth *Authenticator, web fs.FS, deps pipeline.Deps) *Server {
 	s := &Server{cfg: cfg, auth: auth, web: web, ext: pdf.NewRunner(cfg.Poppler), deps: deps}
-	s.jobs = NewJobs(filepath.Join(cfg.DataDir, "jobs"), s.runBuild)
+	s.jobs = jobs.NewJobs(filepath.Join(cfg.DataDir, "jobs"), s.runBuild)
 	if f, err := os.OpenFile(filepath.Join(cfg.DataDir, "access.log"),
 		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		s.logFile = f
@@ -38,7 +39,7 @@ func New(cfg *config.Config, auth *Authenticator, web fs.FS, deps pipeline.Deps)
 }
 
 // runBuild 在 worker 里跑一章：懒生成的实际执行点。
-func (s *Server) runBuild(ctx context.Context, job *Job) {
+func (s *Server) runBuild(ctx context.Context, job *jobs.Job) {
 	bookDir, ok := s.resolveBook(job.Book)
 	if !ok {
 		s.jobs.Finish(job, fmt.Errorf("书不存在"))
