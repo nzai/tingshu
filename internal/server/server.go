@@ -26,12 +26,14 @@ type Server struct {
 	deps    pipeline.Deps
 	jobs    *jobs.Jobs
 	logFile *os.File
+	logMu   sync.Mutex
 
 	mu                    sync.Mutex
 	now                   func() time.Time
 	maxUploadFileBytes    int64
 	maxUploadSessionBytes int64
 	maxActiveUploads      int
+	recoverErr            error
 }
 
 // New 建服务。
@@ -48,8 +50,21 @@ func New(cfg *config.Config, auth *Authenticator, web fs.FS, deps pipeline.Deps)
 		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		s.logFile = f
 	}
-	s.recoverUploading()
+	s.recoverErr = s.recoverUploading()
+	if s.recoverErr != nil {
+		s.logf("recoverUploading: %v\n", s.recoverErr)
+	}
 	return s
+}
+
+// logf 写一行到 data/access.log（没有日志文件时忽略）。
+func (s *Server) logf(format string, args ...any) {
+	if s.logFile == nil {
+		return
+	}
+	s.logMu.Lock()
+	defer s.logMu.Unlock()
+	fmt.Fprintf(s.logFile, format, args...)
 }
 
 // runBuild 在 worker 里跑一章：懒生成的实际执行点。
@@ -100,11 +115,9 @@ func (s *Server) withAccessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusRecorder{ResponseWriter: w, status: 200}
 		next.ServeHTTP(rec, r)
-		if s.logFile != nil {
-			fmt.Fprintf(s.logFile, "%s\t%d\t%s\t%s\t%s\n",
-				time.Now().Format("2006-01-02 15:04:05"), rec.status,
-				r.Method, r.URL.Path, r.UserAgent())
-		}
+		s.logf("%s\t%d\t%s\t%s\t%s\n",
+			time.Now().Format("2006-01-02 15:04:05"), rec.status,
+			r.Method, r.URL.Path, r.UserAgent())
 	})
 }
 

@@ -3,9 +3,11 @@ package server
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,45 +24,57 @@ func (s *Server) stagingRoot() string {
 }
 
 // expireUploads 按无活动 10 分钟、总时限 60 分钟清理超时会话并回退状态。
-func (s *Server) expireUploads() {
+func (s *Server) expireUploads() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.expireUploadsLocked(s.now())
+	return s.expireUploadsLocked(s.now())
 }
 
 // expireUploadsLocked 惰性过期清理。调用方须持有 s.mu。
-func (s *Server) expireUploadsLocked(now time.Time) {
+func (s *Server) expireUploadsLocked(now time.Time) error {
 	entries, err := os.ReadDir(s.uploadsDir())
 	if err != nil {
-		return
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
 	}
+	var errs []error
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
+		path := filepath.Join(s.uploadsDir(), e.Name())
 		var sess uploadSession
-		if !store.Load(filepath.Join(s.uploadsDir(), e.Name()), &sess) {
+		if err := store.LoadErr(path, &sess); err != nil {
+			errs = append(errs, fmt.Errorf("读会话 %s: %w", path, err))
 			continue
 		}
 		if now.Sub(sess.LastActiveAt) > uploadIdleTimeout || now.Sub(sess.CreatedAt) > uploadTotalTimeout {
-			s.rollbackSessionLocked(sess, now)
+			if err := s.rollbackSessionLocked(sess, now); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // checkActiveUploadLocked 校验会话仍有效、未超时且仍是该章当前活动会话。
+// 会话不存在、已失效或已超时一律按不存在处理（404 upload_not_found）。
 // 调用方须持有 s.mu。
 func (s *Server) checkActiveUploadLocked(uploadID string, now time.Time) (*uploadSession, error) {
 	if !validSegment(uploadID) {
 		return nil, &publish.APIError{StatusCode: 404, Code: "upload_not_found"}
 	}
 	var sess uploadSession
-	if !store.Load(s.sessionPath(uploadID), &sess) {
+	if err := store.LoadErr(s.sessionPath(uploadID), &sess); err != nil {
 		return nil, &publish.APIError{StatusCode: 404, Code: "upload_not_found"}
 	}
 	if now.Sub(sess.LastActiveAt) > uploadIdleTimeout || now.Sub(sess.CreatedAt) > uploadTotalTimeout {
-		s.rollbackSessionLocked(sess, now)
-		return nil, &publish.APIError{StatusCode: 409, Code: "upload_expired"}
+		if err := s.rollbackSessionLocked(sess, now); err != nil {
+			return nil, err
+		}
+		return nil, &publish.APIError{StatusCode: 404, Code: "upload_not_found"}
 	}
 	st, ok := s.readStateLocked(sess.Author, sess.Title, sess.Num)
 	if !ok || st.UploadID != sess.UploadID {
@@ -69,7 +83,7 @@ func (s *Server) checkActiveUploadLocked(uploadID string, now time.Time) (*uploa
 	return &sess, nil
 }
 
-// touchUpload 刷新会话最后活动时间（超时会回退并返回 409 upload_expired）。
+// touchUpload 刷新会话最后活动时间（超时会回退并按不存在返回 404）。
 func (s *Server) touchUpload(uploadID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -82,26 +96,123 @@ func (s *Server) touchUpload(uploadID string) error {
 	return store.Save(s.sessionPath(uploadID), sess)
 }
 
+// deleteSessionFileLocked 删除会话文件；即使记录中的 uploadId 不合法，
+// 也会在 uploads 目录内按内容匹配删除，绝不拼出越界路径。调用方须持有 s.mu。
+func (s *Server) deleteSessionFileLocked(sess uploadSession) error {
+	if validSegment(sess.UploadID) {
+		if err := os.Remove(s.sessionPath(sess.UploadID)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	entries, err := os.ReadDir(s.uploadsDir())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var errs []error
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		path := filepath.Join(s.uploadsDir(), e.Name())
+		var got uploadSession
+		if err := store.LoadErr(path, &got); err != nil {
+			continue
+		}
+		if got.UploadID != sess.UploadID || got.Author != sess.Author ||
+			got.Title != sess.Title || got.Num != sess.Num {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// removeSessionByIDLocked 按 uploadId 删除会话文件与暂存目录（旧 uploadId 失效用）。
+// 调用方须持有 s.mu。
+func (s *Server) removeSessionByIDLocked(uploadID string) error {
+	if uploadID == "" {
+		return nil
+	}
+	var errs []error
+	if validSegment(uploadID) {
+		if err := os.Remove(s.sessionPath(uploadID)); err != nil && !os.IsNotExist(err) {
+			errs = append(errs, err)
+		}
+		if err := os.RemoveAll(s.stagingDir(uploadID)); err != nil {
+			errs = append(errs, err)
+		}
+		return errors.Join(errs...)
+	}
+	entries, err := os.ReadDir(s.uploadsDir())
+	if err != nil {
+		if !os.IsNotExist(err) {
+			errs = append(errs, err)
+		}
+	} else {
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			path := filepath.Join(s.uploadsDir(), e.Name())
+			var sess uploadSession
+			if err := store.LoadErr(path, &sess); err != nil {
+				continue
+			}
+			if sess.UploadID != uploadID {
+				continue
+			}
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				errs = append(errs, err)
+			}
+		}
+	}
+	if isSafeNameSegment(uploadID) {
+		if err := os.RemoveAll(s.stagingDir(uploadID)); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // rollbackSessionLocked 仅当状态仍是该会话的 uploading 时回退到上一个稳定状态，
-// 然后删除 session 与暂存目录并重算书总时长。旧章节目录绝不触碰。调用方须持有 s.mu。
-func (s *Server) rollbackSessionLocked(sess uploadSession, now time.Time) {
+// 然后删除 session 与暂存目录并重算书总时长。旧章节目录绝不触碰。
+// 各步骤全部尝试执行，返回合并后的错误。调用方须持有 s.mu。
+func (s *Server) rollbackSessionLocked(sess uploadSession, now time.Time) error {
+	var errs []error
 	if st, ok := s.readStateLocked(sess.Author, sess.Title, sess.Num); ok && st.UploadID == sess.UploadID {
 		if sess.Prev == "" || sess.Prev == publish.StateAbsent {
-			_ = s.clearStateLocked(sess.Author, sess.Title, sess.Num)
+			if err := s.clearStateLocked(sess.Author, sess.Title, sess.Num); err != nil {
+				errs = append(errs, err)
+			}
 		} else {
-			_ = s.saveStateLocked(sess.Author, sess.Title, sess.Num, chapterState{
+			if err := s.saveStateLocked(sess.Author, sess.Title, sess.Num, chapterState{
 				Num:       sess.Num,
 				State:     sess.Prev,
 				Hash:      sess.PrevHash,
 				UpdatedAt: now,
-			})
+			}); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
-	if validSegment(sess.UploadID) {
-		_ = os.Remove(s.sessionPath(sess.UploadID))
-		_ = os.RemoveAll(s.stagingDir(sess.UploadID))
+	if err := s.deleteSessionFileLocked(sess); err != nil {
+		errs = append(errs, err)
 	}
-	_ = s.recomputeBookTotalLocked(sess.Author, sess.Title)
+	if isSafeNameSegment(sess.UploadID) {
+		if err := os.RemoveAll(s.stagingDir(sess.UploadID)); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := s.recomputeBookTotalLocked(sess.Author, sess.Title); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // abortUpload 主动中止会话并回退。
@@ -109,45 +220,53 @@ func (s *Server) abortUpload(uploadID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	if !validSegment(uploadID) {
-		return &publish.APIError{StatusCode: 404, Code: "upload_not_found"}
-	}
-	var sess uploadSession
-	if !store.Load(s.sessionPath(uploadID), &sess) {
-		return &publish.APIError{StatusCode: 404, Code: "upload_not_found"}
-	}
-	if _, err := s.checkActiveUploadLocked(uploadID, now); err != nil {
+	sess, err := s.checkActiveUploadLocked(uploadID, now)
+	if err != nil {
 		return err
 	}
-	s.rollbackSessionLocked(sess, now)
-	return nil
+	return s.rollbackSessionLocked(*sess, now)
 }
 
-// countUploadsLocked 统计当前活动会话文件数。调用方须持有 s.mu。
-func (s *Server) countUploadsLocked() int {
+// countOtherUploadsLocked 统计除本章之外的活动会话数（同章重开不占名额）。
+// 调用方须持有 s.mu。
+func (s *Server) countOtherUploadsLocked(author, title string, num int) int {
 	entries, err := os.ReadDir(s.uploadsDir())
 	if err != nil {
 		return 0
 	}
 	n := 0
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
-			n++
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
 		}
+		var sess uploadSession
+		if err := store.LoadErr(filepath.Join(s.uploadsDir(), e.Name()), &sess); err != nil {
+			n++
+			continue
+		}
+		if sess.Author == author && sess.Title == title && sess.Num == num {
+			continue
+		}
+		n++
 	}
 	return n
 }
 
-// dropUploadsForChapterLocked 删除同章旧会话与暂存目录（旧 uploadId 立即失效）。
-// 调用方须持有 s.mu。
-func (s *Server) dropUploadsForChapterLocked(author, title string, num int, oldUploadID string) {
-	if validSegment(oldUploadID) {
-		_ = os.Remove(s.sessionPath(oldUploadID))
-		_ = os.RemoveAll(s.stagingDir(oldUploadID))
+// dropOldUploadsLocked 删除同章旧会话与暂存目录（新会话 keepID 保留）。
+// 调用方须持有 s.mu 且新状态已持久化。
+func (s *Server) dropOldUploadsLocked(author, title string, num int, keepID, oldStateID string) error {
+	var errs []error
+	if oldStateID != "" && oldStateID != keepID {
+		if err := s.removeSessionByIDLocked(oldStateID); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	entries, err := os.ReadDir(s.uploadsDir())
 	if err != nil {
-		return
+		if !os.IsNotExist(err) {
+			errs = append(errs, err)
+		}
+		return errors.Join(errs...)
 	}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
@@ -155,25 +274,46 @@ func (s *Server) dropUploadsForChapterLocked(author, title string, num int, oldU
 		}
 		path := filepath.Join(s.uploadsDir(), e.Name())
 		var sess uploadSession
-		if !store.Load(path, &sess) {
+		if err := store.LoadErr(path, &sess); err != nil {
 			continue
 		}
 		if sess.Author != author || sess.Title != title || sess.Num != num {
 			continue
 		}
-		_ = os.Remove(path)
-		if validSegment(sess.UploadID) {
-			_ = os.RemoveAll(s.stagingDir(sess.UploadID))
+		if sess.UploadID == keepID || strings.TrimSuffix(e.Name(), ".json") == keepID {
+			continue
 		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			errs = append(errs, err)
+		}
+		if isSafeNameSegment(sess.UploadID) {
+			if err := os.RemoveAll(s.stagingDir(sess.UploadID)); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// normalizePrev 把上一个稳定状态规范化：只接受 ready/off_shelf，其余按 absent。
+func normalizePrev(prev, hash string) (string, string) {
+	switch prev {
+	case publish.StateReady, publish.StateOffShelf:
+		return prev, hash
+	default:
+		return publish.StateAbsent, ""
 	}
 }
 
 // beginUpload 开始或重开某章上传：持久化 uploading 状态并创建暂存会话。
+// 中途失败时保留原状态与原会话不变；新状态持久化成功后才清理同章旧会话。
 func (s *Server) beginUpload(author, title string, num int, m publish.ChapterManifest) (*uploadSession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	s.expireUploadsLocked(now)
+	if err := s.expireUploadsLocked(now); err != nil {
+		return nil, err
+	}
 
 	if !validSegment(author) || !validSegment(title) || num <= 0 {
 		return nil, &publish.APIError{StatusCode: 422, Code: "invalid_path"}
@@ -195,32 +335,39 @@ func (s *Server) beginUpload(author, title string, num int, m publish.ChapterMan
 		}
 		totalSize += f.Size
 	}
-	if s.countUploadsLocked() >= s.maxActiveUploads {
+	if s.countOtherUploadsLocked(author, title, num) >= s.maxActiveUploads {
 		return nil, &publish.APIError{StatusCode: 429, Code: "too_many_uploads"}
 	}
 
 	// 计算上一个稳定状态与哈希。
+	st, stOK := s.readStateLocked(author, title, num)
+	stateFileExists := false
+	if _, err := os.Stat(s.statePath(author, title, num)); err == nil {
+		stateFileExists = true
+	}
 	var prev, prevHash string
-	if st, ok := s.readStateLocked(author, title, num); ok {
-		if st.State == publish.StateUploading {
-			prev, prevHash = st.Prev, st.PrevHash
+	switch {
+	case stOK && st.State == publish.StateUploading:
+		prev, prevHash = normalizePrev(st.Prev, st.PrevHash)
+	case stOK && (st.State == publish.StateReady || st.State == publish.StateOffShelf):
+		prev, prevHash = st.State, st.Hash
+	case stOK, stateFileExists:
+		// 空/未知/损坏状态按未上架处理，不回落到旧数据 ready。
+		prev, prevHash = publish.StateAbsent, ""
+	default:
+		if fi, err := os.Stat(s.libraryChapterDir(author, title, num)); err == nil && fi.IsDir() {
+			prev = publish.StateReady
+			if built, err := publish.BuildManifest(s.libraryChapterDir(author, title, num)); err == nil {
+				prevHash = built.Hash
+			}
 		} else {
-			prev, prevHash = st.State, st.Hash
+			prev = publish.StateAbsent
 		}
-	} else if fi, err := os.Stat(s.libraryChapterDir(author, title, num)); err == nil && fi.IsDir() {
-		prev = publish.StateReady
-		if built, err := publish.BuildManifest(s.libraryChapterDir(author, title, num)); err == nil {
-			prevHash = built.Hash
-		}
-	} else {
-		prev = publish.StateAbsent
 	}
-
-	existing := ""
-	if st, ok := s.readStateLocked(author, title, num); ok {
-		existing = st.UploadID
+	oldStateUploadID := ""
+	if stOK {
+		oldStateUploadID = st.UploadID
 	}
-	s.dropUploadsForChapterLocked(author, title, num, existing)
 
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -261,66 +408,139 @@ func (s *Server) beginUpload(author, title string, num int, m publish.ChapterMan
 		_ = os.RemoveAll(staging)
 		return nil, err
 	}
+	if err := s.dropOldUploadsLocked(author, title, num, uploadID, oldStateUploadID); err != nil {
+		// 新会话已是活动会话，旧会话因状态不匹配也已失效；把清理错误交给调用方。
+		return &sess, err
+	}
 	return &sess, nil
+}
+
+// chapterNumFromStateFile 从状态文件名（<数字>.json）解析章号。
+func chapterNumFromStateFile(name string) (int, error) {
+	if !strings.HasSuffix(name, ".json") {
+		return 0, fmt.Errorf("不是 .json 状态文件名")
+	}
+	base := strings.TrimSuffix(name, ".json")
+	if base == "" {
+		return 0, fmt.Errorf("缺少章号")
+	}
+	for i := 0; i < len(base); i++ {
+		if base[i] < '0' || base[i] > '9' {
+			return 0, fmt.Errorf("章号非法: %q", base)
+		}
+	}
+	num, err := strconv.Atoi(base)
+	if err != nil || num <= 0 {
+		return 0, fmt.Errorf("章号非法: %q", base)
+	}
+	return num, nil
 }
 
 // recoverUploading 在 serve 启动时清理残留上传会话与暂存文件，并把残留的
 // uploading 状态回退到上一个稳定状态后重算书总时长。
-func (s *Server) recoverUploading() {
+// 上一稳定状态只接受 ready/off_shelf/absent；非法值按 absent 处理并记录错误。
+func (s *Server) recoverUploading() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
+	var errs []error
 
 	if entries, err := os.ReadDir(s.uploadsDir()); err == nil {
 		for _, e := range entries {
-			_ = os.RemoveAll(filepath.Join(s.uploadsDir(), e.Name()))
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			if err := os.Remove(filepath.Join(s.uploadsDir(), e.Name())); err != nil && !os.IsNotExist(err) {
+				errs = append(errs, err)
+			}
 		}
+	} else if !os.IsNotExist(err) {
+		errs = append(errs, err)
 	}
 	if entries, err := os.ReadDir(s.stagingRoot()); err == nil {
 		for _, e := range entries {
-			_ = os.RemoveAll(filepath.Join(s.stagingRoot(), e.Name()))
+			if err := os.RemoveAll(filepath.Join(s.stagingRoot(), e.Name())); err != nil {
+				errs = append(errs, err)
+			}
 		}
+	} else if !os.IsNotExist(err) {
+		errs = append(errs, err)
 	}
 
 	type bookKey struct{ author, title string }
 	affected := map[bookKey]bool{}
 	stateRoot := filepath.Join(s.cfg.DataDir, "state")
-	authors, _ := os.ReadDir(stateRoot)
+	authors, err := os.ReadDir(stateRoot)
+	if err != nil && !os.IsNotExist(err) {
+		errs = append(errs, err)
+	}
 	for _, a := range authors {
 		if !a.IsDir() {
 			continue
 		}
-		titles, _ := os.ReadDir(filepath.Join(stateRoot, a.Name()))
+		author := a.Name()
+		titles, err := os.ReadDir(filepath.Join(stateRoot, author))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
 		for _, t := range titles {
 			if !t.IsDir() {
 				continue
 			}
-			author, title := a.Name(), t.Name()
-			files, _ := os.ReadDir(filepath.Join(stateRoot, author, title))
+			title := t.Name()
+			files, err := os.ReadDir(filepath.Join(stateRoot, author, title))
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
 			for _, f := range files {
 				if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") {
 					continue
 				}
 				path := filepath.Join(stateRoot, author, title, f.Name())
 				var st chapterState
-				if !store.Load(path, &st) || st.State != publish.StateUploading {
+				if err := store.LoadErr(path, &st); err != nil {
+					errs = append(errs, fmt.Errorf("读状态 %s: %w", path, err))
+					continue
+				}
+				if st.State != publish.StateUploading {
+					continue
+				}
+				// 回退位置以状态文件名（NN.json）为准，不用文件内 st.Num。
+				num, err := chapterNumFromStateFile(f.Name())
+				if err != nil {
+					errs = append(errs, fmt.Errorf("状态文件名 %s: %w", path, err))
 					continue
 				}
 				affected[bookKey{author, title}] = true
-				if st.Prev == "" || st.Prev == publish.StateAbsent {
-					_ = s.clearStateLocked(author, title, st.Num)
-					continue
+				switch st.Prev {
+				case publish.StateReady, publish.StateOffShelf:
+					if err := store.Save(path, chapterState{
+						Num:       num,
+						State:     st.Prev,
+						Hash:      st.PrevHash,
+						UpdatedAt: now,
+					}); err != nil {
+						errs = append(errs, err)
+					}
+				case publish.StateAbsent, "":
+					if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+						errs = append(errs, err)
+					}
+				default:
+					errs = append(errs, fmt.Errorf("状态 %s 的 prev %q 非法，按 absent 处理", path, st.Prev))
+					if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+						errs = append(errs, err)
+					}
 				}
-				_ = s.saveStateLocked(author, title, st.Num, chapterState{
-					Num:       st.Num,
-					State:     st.Prev,
-					Hash:      st.PrevHash,
-					UpdatedAt: now,
-				})
 			}
 		}
 	}
 	for k := range affected {
-		_ = s.recomputeBookTotalLocked(k.author, k.title)
+		if err := s.recomputeBookTotalLocked(k.author, k.title); err != nil {
+			errs = append(errs, err)
+		}
 	}
+	return errors.Join(errs...)
 }

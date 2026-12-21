@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,11 +47,20 @@ type uploadSession struct {
 }
 
 // validSegment 报告 s 是否可作为书标识的单个路径段。
-func validSegment(s string) bool {
+func isSafeNameSegment(s string) bool {
 	if s == "" || s == "." || s == ".." {
 		return false
 	}
 	if strings.ContainsAny(s, "/\\\x00") {
+		return false
+	}
+	return filepath.Base(s) == s
+}
+
+// validSegment 报告 s 是否可作为书标识或路径段：除单个安全文件名外，
+// 还拒绝控制字符与 Windows 盘符前缀。
+func validSegment(s string) bool {
+	if !isSafeNameSegment(s) {
 		return false
 	}
 	for _, r := range s {
@@ -62,7 +72,7 @@ func validSegment(s string) bool {
 	if len(s) >= 2 && s[1] == ':' && (s[0] >= 'a' && s[0] <= 'z' || s[0] >= 'A' && s[0] <= 'Z') {
 		return false
 	}
-	return filepath.Base(s) == s
+	return true
 }
 
 // splitBookID 把 "<作者>/<书名>" 拆成两段并校验。
@@ -129,8 +139,19 @@ func (s *Server) clearStateLocked(author, title string, num int) error {
 // effectiveStateLocked 返回章的有效状态：状态文件优先；否则旧数据（章节目录存在）按 ready；
 // 都没有按 absent。调用方须持有 s.mu。
 func (s *Server) effectiveStateLocked(author, title string, num int) string {
-	if st, ok := s.readStateLocked(author, title, num); ok && st.State != "" {
-		return st.State
+	path := s.statePath(author, title, num)
+	if st, ok := s.readStateLocked(author, title, num); ok {
+		switch st.State {
+		case publish.StateUploading, publish.StateReady, publish.StateOffShelf:
+			return st.State
+		default:
+			// 空/未知状态：按未上架处理，绝不能回落到旧数据 ready 而把不可播章节放出来。
+			return publish.StateAbsent
+		}
+	}
+	if _, err := os.Stat(path); err == nil {
+		// 状态文件存在但读不出/解析失败：同样按未上架处理。
+		return publish.StateAbsent
 	}
 	if fi, err := os.Stat(s.libraryChapterDir(author, title, num)); err == nil && fi.IsDir() {
 		return publish.StateReady
@@ -142,7 +163,9 @@ func (s *Server) effectiveStateLocked(author, title string, num int) string {
 func (s *Server) effectiveState(author, title string, num int) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.expireUploadsLocked(s.now())
+	if err := s.expireUploadsLocked(s.now()); err != nil {
+		s.logf("expireUploads: %v\n", err)
+	}
 	return s.effectiveStateLocked(author, title, num)
 }
 
@@ -164,6 +187,9 @@ func (s *Server) hasStateRecordsLocked(author, title string) bool {
 // Author/Title/TTS；书不存在（无 book.json、无章节目录、无状态记录）时不创建。
 // 调用方须持有 s.mu。
 func (s *Server) recomputeBookTotalLocked(author, title string) error {
+	if !validSegment(author) || !validSegment(title) {
+		return fmt.Errorf("非法书标识: %q/%q", author, title)
+	}
 	bookDir := filepath.Join(s.cfg.DataDir, "library", author, title)
 	chaptersDir := filepath.Join(bookDir, "chapters")
 	bookJSONPath := filepath.Join(bookDir, "book.json")
@@ -176,21 +202,33 @@ func (s *Server) recomputeBookTotalLocked(author, title string) error {
 				continue
 			}
 			hasChapterDir = true
+			// 章号以目录名为准；meta.Num 是客户端上传内容，不可信也不能用于查状态。
+			num, err := strconv.Atoi(e.Name())
+			if err != nil || num <= 0 {
+				continue
+			}
 			var meta library.ChapterMeta
 			if !store.Load(filepath.Join(chaptersDir, e.Name(), "meta.json"), &meta) {
 				continue
 			}
-			if s.effectiveStateLocked(author, title, meta.Num) != publish.StateReady {
+			if s.effectiveStateLocked(author, title, num) != publish.StateReady {
 				continue
 			}
 			total += meta.DurationSeconds
 		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("读章节目录 %s: %w", chaptersDir, err)
 	}
 
 	var b library.BookJSON
-	if store.Load(bookJSONPath, &b) {
+	loadErr := store.LoadErr(bookJSONPath, &b)
+	if loadErr == nil {
 		b.TotalSeconds = total
 		return store.Save(bookJSONPath, b)
+	}
+	if !os.IsNotExist(loadErr) {
+		// book.json 存在但解析失败：不覆盖，避免丢失作者/书名/TTS 设置。
+		return fmt.Errorf("读 %s: %w", bookJSONPath, loadErr)
 	}
 	if !hasChapterDir && !s.hasStateRecordsLocked(author, title) {
 		return nil
