@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nzai/tingshu/internal/config"
@@ -25,16 +26,29 @@ type Server struct {
 	deps    pipeline.Deps
 	jobs    *jobs.Jobs
 	logFile *os.File
+
+	mu                    sync.Mutex
+	now                   func() time.Time
+	maxUploadFileBytes    int64
+	maxUploadSessionBytes int64
+	maxActiveUploads      int
 }
 
 // New 建服务。
 func New(cfg *config.Config, auth *Authenticator, web fs.FS, deps pipeline.Deps) *Server {
-	s := &Server{cfg: cfg, auth: auth, web: web, ext: pdf.NewRunner(cfg.Poppler), deps: deps}
+	s := &Server{
+		cfg: cfg, auth: auth, web: web, ext: pdf.NewRunner(cfg.Poppler), deps: deps,
+		now:                   time.Now,
+		maxUploadFileBytes:    defaultMaxUploadFileBytes,
+		maxUploadSessionBytes: defaultMaxUploadSessionBytes,
+		maxActiveUploads:      defaultMaxActiveUploads,
+	}
 	s.jobs = jobs.NewJobs(filepath.Join(cfg.DataDir, "jobs"), s.runBuild)
 	if f, err := os.OpenFile(filepath.Join(cfg.DataDir, "access.log"),
 		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		s.logFile = f
 	}
+	s.recoverUploading()
 	return s
 }
 
