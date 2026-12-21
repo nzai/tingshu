@@ -89,8 +89,12 @@ func TestBeginAbortRollsBack(t *testing.T) {
 			if _, err := os.Stat(s.stagingDir(sess.UploadID)); err != nil {
 				t.Fatalf("暂存目录没建: %v", err)
 			}
-			if err := s.abortUpload(sess.UploadID); err != nil {
+			retState, err := s.abortUpload(sess.UploadID)
+			if err != nil {
 				t.Fatalf("abort: %v", err)
+			}
+			if retState != tc.prev {
+				t.Fatalf("abort 返回 state = %q, want %q", retState, tc.prev)
 			}
 			if got := s.effectiveState(tc.author, tc.title, 1); got != tc.prev {
 				t.Fatalf("abort 后 state = %q, want %q", got, tc.prev)
@@ -140,12 +144,17 @@ func TestBeginRebeginInvalidatesOldUpload(t *testing.T) {
 	if _, err := os.Stat(s.sessionPath(u1.UploadID)); !os.IsNotExist(err) {
 		t.Fatalf("旧 session 没清理: %v", err)
 	}
-	mustServerAPIError(t, s.abortUpload(u1.UploadID), 404, "upload_not_found")
+	_, err = s.abortUpload(u1.UploadID)
+	mustServerAPIError(t, err, 404, "upload_not_found")
 	if got := s.effectiveState("作者", "书", 1); got != publish.StateUploading {
 		t.Fatalf("旧 uploadId abort 不应回退新会话: %q", got)
 	}
-	if err := s.abortUpload(u2.UploadID); err != nil {
+	gotState, err := s.abortUpload(u2.UploadID)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if gotState != publish.StateReady {
+		t.Fatalf("abort 返回 state = %q, want ready", gotState)
 	}
 	if got := s.effectiveState("作者", "书", 1); got != publish.StateReady {
 		t.Fatalf("abort 后 = %q, want ready", got)
@@ -174,8 +183,12 @@ func TestConcurrentBeginKeepsOneActiveSession(t *testing.T) {
 	if st.State != publish.StateUploading || st.UploadID == "" {
 		t.Fatalf("state = %+v", st)
 	}
-	if err := s.abortUpload(st.UploadID); err != nil {
+	gotState, err := s.abortUpload(st.UploadID)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if gotState != publish.StateReady {
+		t.Fatalf("abort 返回 state = %q, want ready", gotState)
 	}
 	if got := s.effectiveState("作者", "书", 1); got != publish.StateReady {
 		t.Fatalf("abort 后 = %q, want ready", got)
@@ -203,7 +216,8 @@ func TestTimeoutRollbackIdleAndTotal(t *testing.T) {
 			t.Fatalf("超时后 state = %q, want ready", got)
 		}
 		// 过期后 uploadId 视为不存在
-		mustServerAPIError(t, s.abortUpload(sess.UploadID), 404, "upload_not_found")
+		_, err = s.abortUpload(sess.UploadID)
+		mustServerAPIError(t, err, 404, "upload_not_found")
 		if _, err := os.Stat(s.sessionPath(sess.UploadID)); !os.IsNotExist(err) {
 			t.Fatalf("过期后 session 应已清理: %v", err)
 		}
@@ -243,7 +257,8 @@ func TestTimeoutRollbackIdleAndTotal(t *testing.T) {
 		if _, err := os.Stat(s.sessionPath(sess.UploadID)); !os.IsNotExist(err) {
 			t.Fatalf("惰性过期应清理 session: %v", err)
 		}
-		mustServerAPIError(t, s.abortUpload(sess.UploadID), 404, "upload_not_found")
+		_, err = s.abortUpload(sess.UploadID)
+		mustServerAPIError(t, err, 404, "upload_not_found")
 	})
 }
 
@@ -450,7 +465,7 @@ func TestAbortPropagatesStateSaveError(t *testing.T) {
 	if err := os.MkdirAll(s.statePath("作者", "书", 1)+".tmp", 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.abortUpload(sess.UploadID); err == nil {
+	if _, err := s.abortUpload(sess.UploadID); err == nil {
 		t.Fatal("状态保存失败应返回错误")
 	}
 	if _, err := os.Stat(s.sessionPath(sess.UploadID)); !os.IsNotExist(err) {
@@ -493,7 +508,7 @@ func TestBeginFailurePreservesOriginalState(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(s.cfg.DataDir, "staging"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.abortUpload(u1.UploadID); err != nil {
+		if _, err := s.abortUpload(u1.UploadID); err != nil {
 			t.Fatal(err)
 		}
 		if got := s.effectiveState("作者", "书", 1); got != publish.StateReady {
@@ -595,7 +610,7 @@ func TestBeginLimitExcludesOwnChapterSession(t *testing.T) {
 	if entries, _ := os.ReadDir(filepath.Join(s.cfg.DataDir, "uploads")); len(entries) != 1 {
 		t.Fatalf("应只剩新会话: %v", entries)
 	}
-	if err := s.abortUpload(u2.UploadID); err != nil {
+	if _, err := s.abortUpload(u2.UploadID); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.effectiveState("作者", "书", 1); got != publish.StateReady {
@@ -650,5 +665,225 @@ func TestBeginValidationLeavesStateUnchanged(t *testing.T) {
 	raw, _ := os.ReadFile(filepath.Join(bookDir, "chapters", "01", "audio.mp3"))
 	if string(raw) != "OLD-AUDIO" {
 		t.Fatalf("旧音频被破坏: %q", raw)
+	}
+}
+
+func TestRollbackIgnoresRecomputeError(t *testing.T) {
+	m := manifestFixture(t)
+	t.Run("abort still succeeds with corrupt book.json", func(t *testing.T) {
+		s, _, bookDir := testServer(t)
+		sess, err := s.beginUpload("作者", "书", 1, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(bookDir, "book.json"), []byte("{broken"))
+		gotState, err := s.abortUpload(sess.UploadID)
+		if err != nil {
+			t.Fatalf("book.json 重算失败不应让 abort 报错: %v", err)
+		}
+		if gotState != publish.StateReady {
+			t.Fatalf("abort 返回 state = %q, want ready", gotState)
+		}
+		st, ok := s.readStateLocked("作者", "书", 1)
+		if !ok || st.State != publish.StateReady {
+			t.Fatalf("state 未回退 ready: %+v ok=%v", st, ok)
+		}
+		if _, err := os.Stat(s.sessionPath(sess.UploadID)); !os.IsNotExist(err) {
+			t.Fatalf("session 应被删: %v", err)
+		}
+	})
+	t.Run("timeout still returns 404 with corrupt book.json", func(t *testing.T) {
+		s, _, bookDir := testServer(t)
+		cur := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+		s.now = func() time.Time { return cur }
+		sess, err := s.beginUpload("作者", "书", 1, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(bookDir, "book.json"), []byte("{broken"))
+		cur = cur.Add(uploadIdleTimeout + time.Second)
+		mustServerAPIError(t, s.touchUpload(sess.UploadID), 404, "upload_not_found")
+		if got := s.effectiveState("作者", "书", 1); got != publish.StateReady {
+			t.Fatalf("超时回退后 state = %q, want ready", got)
+		}
+	})
+}
+
+func TestBeginCleanupFailureStillSucceeds(t *testing.T) {
+	s, _, _ := testServer(t)
+	m := manifestFixture(t)
+	// 旧 state 指向 uold；uploads/uold.json 是非空目录，删它必失败。
+	if err := store.Save(s.statePath("作者", "书", 1), chapterState{
+		Num: 1, State: publish.StateUploading, Prev: publish.StateReady, PrevHash: "oldhash", UploadID: "uold",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(s.cfg.DataDir, "uploads", "uold.json", "child"), []byte("x"))
+
+	sess, err := s.beginUpload("作者", "书", 1, m)
+	if err != nil {
+		t.Fatalf("旧会话清理失败不应让 begin 返回错误: %v", err)
+	}
+	if sess == nil {
+		t.Fatal("清理失败仍应返回新 session")
+	}
+	st, ok := s.readStateLocked("作者", "书", 1)
+	if !ok || st.State != publish.StateUploading || st.UploadID != sess.UploadID {
+		t.Fatalf("新状态未持久化: %+v ok=%v", st, ok)
+	}
+	if _, err := os.Stat(s.sessionPath(sess.UploadID)); err != nil {
+		t.Fatalf("新 session 应存在: %v", err)
+	}
+	_, err = s.abortUpload("uold")
+	mustServerAPIError(t, err, 404, "upload_not_found")
+	gotState, err := s.abortUpload(sess.UploadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotState != publish.StateReady {
+		t.Fatalf("abort 返回 state = %q, want ready", gotState)
+	}
+}
+
+func TestRollbackNormalizesInvalidPrev(t *testing.T) {
+	s, _, _ := testServer(t)
+	m := manifestFixture(t)
+	sess, err := s.beginUpload("新作者", "新书", 1, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := s.readStateLocked("新作者", "新书", 1)
+	if !ok {
+		t.Fatal("缺状态记录")
+	}
+	st.Prev = "bogus"
+	st.PrevHash = "hh"
+	if err := store.Save(s.statePath("新作者", "新书", 1), st); err != nil {
+		t.Fatal(err)
+	}
+	var saved uploadSession
+	if !store.Load(s.sessionPath(sess.UploadID), &saved) {
+		t.Fatal("缺会话记录")
+	}
+	saved.Prev = "bogus"
+	saved.PrevHash = "hh"
+	if err := store.Save(s.sessionPath(sess.UploadID), saved); err != nil {
+		t.Fatal(err)
+	}
+	gotState, err := s.abortUpload(sess.UploadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotState != publish.StateAbsent {
+		t.Fatalf("abort 返回 state = %q, want absent", gotState)
+	}
+	if _, err := os.Stat(s.statePath("新作者", "新书", 1)); !os.IsNotExist(err) {
+		t.Fatalf("非法 Prev 不应写回状态文件: %v", err)
+	}
+	if got := s.effectiveState("新作者", "新书", 1); got != publish.StateAbsent {
+		t.Fatalf("effectiveState = %q, want absent", got)
+	}
+}
+
+func TestCorruptSessionDoesNotBlockBegin(t *testing.T) {
+	s, _, _ := testServer(t)
+	m := manifestFixture(t)
+	s.maxActiveUploads = 1
+	corrupt := filepath.Join(s.cfg.DataDir, "uploads", "bad.json")
+	writeTestFile(t, corrupt, []byte("{broken"))
+	sess, err := s.beginUpload("作者", "书", 1, m)
+	if err != nil {
+		t.Fatalf("损坏 session 不应阻断 begin 或占用上限: %v", err)
+	}
+	if _, err := os.Stat(corrupt); !os.IsNotExist(err) {
+		t.Fatalf("损坏 session 应被清理: %v", err)
+	}
+	gotState, err := s.abortUpload(sess.UploadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotState != publish.StateReady {
+		t.Fatalf("abort 返回 state = %q, want ready", gotState)
+	}
+}
+
+func TestCheckActiveRejectsStaleSession(t *testing.T) {
+	m := manifestFixture(t)
+	t.Run("state not uploading", func(t *testing.T) {
+		s, _, _ := testServer(t)
+		sess, err := s.beginUpload("作者", "书", 1, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, ok := s.readStateLocked("作者", "书", 1)
+		if !ok {
+			t.Fatal("缺状态记录")
+		}
+		st.State = publish.StateReady
+		if err := store.Save(s.statePath("作者", "书", 1), st); err != nil {
+			t.Fatal(err)
+		}
+		mustServerAPIError(t, s.touchUpload(sess.UploadID), 404, "upload_not_found")
+		_, err = s.abortUpload(sess.UploadID)
+		mustServerAPIError(t, err, 404, "upload_not_found")
+	})
+	t.Run("session uploadID mismatch", func(t *testing.T) {
+		s, _, _ := testServer(t)
+		sess, err := s.beginUpload("作者", "书", 1, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var saved uploadSession
+		if !store.Load(s.sessionPath(sess.UploadID), &saved) {
+			t.Fatal("缺会话记录")
+		}
+		saved.UploadID = "other-id"
+		if err := store.Save(s.sessionPath(sess.UploadID), saved); err != nil {
+			t.Fatal(err)
+		}
+		mustServerAPIError(t, s.touchUpload(sess.UploadID), 404, "upload_not_found")
+	})
+}
+
+func TestEffectiveStateStatErrorDoesNotFallbackLegacyReady(t *testing.T) {
+	s, _, _ := testServer(t)
+	// 把状态路径的父目录做成普通文件，os.Stat(statePath) 返回 ENOTDIR（非 NotExist）
+	writeTestFile(t, filepath.Join(s.cfg.DataDir, "state", "作者", "书"), []byte("not a dir"))
+	if got := s.effectiveState("作者", "书", 1); got != publish.StateAbsent {
+		t.Fatalf("状态路径 Stat 出错应按 absent，得到 %q", got)
+	}
+}
+
+func TestRecoverQuarantinesNonCanonicalStateName(t *testing.T) {
+	dataDir := t.TempDir()
+	dir := filepath.Join(dataDir, "state", "作者", "书E")
+	badPath := filepath.Join(dir, "1.json")
+	if err := store.Save(badPath, chapterState{
+		Num: 1, State: publish.StateUploading, Prev: publish.StateReady, PrevHash: "h", UploadID: "u",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	auth, err := NewAuthenticator("tok", dataDir, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+	if s.recoverErr == nil {
+		t.Fatal("非规范状态文件名应记录错误")
+	}
+	if _, err := os.Stat(badPath); !os.IsNotExist(err) {
+		t.Fatalf("非规范 uploading 状态文件应被隔离: %v", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil {
+		t.Fatal(err)
+	} else {
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".json") {
+				t.Fatalf("不应留下任何 .json 状态: %v", e.Name())
+			}
+		}
+	}
+	if got := s.effectiveState("作者", "书E", 1); got != publish.StateAbsent {
+		t.Fatalf("隔离后 state = %q, want absent", got)
 	}
 }

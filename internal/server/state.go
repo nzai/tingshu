@@ -149,8 +149,8 @@ func (s *Server) effectiveStateLocked(author, title string, num int) string {
 			return publish.StateAbsent
 		}
 	}
-	if _, err := os.Stat(path); err == nil {
-		// 状态文件存在但读不出/解析失败：同样按未上架处理。
+	if _, err := os.Stat(path); err == nil || !os.IsNotExist(err) {
+		// 状态文件存在但读不出/解析失败，或 Stat 本身出错：按未上架处理，不回落到旧数据 ready。
 		return publish.StateAbsent
 	}
 	if fi, err := os.Stat(s.libraryChapterDir(author, title, num)); err == nil && fi.IsDir() {

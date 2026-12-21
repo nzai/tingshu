@@ -47,7 +47,11 @@ func (s *Server) expireUploadsLocked(now time.Time) error {
 		path := filepath.Join(s.uploadsDir(), e.Name())
 		var sess uploadSession
 		if err := store.LoadErr(path, &sess); err != nil {
-			errs = append(errs, fmt.Errorf("读会话 %s: %w", path, err))
+			// 损坏的会话文件不能阻断所有 begin/过期清理：记录后清理掉。
+			s.logf("忽略损坏的会话 %s: %v\n", path, err)
+			if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
+				s.logf("清理损坏会话 %s 失败: %v\n", path, rmErr)
+			}
 			continue
 		}
 		if now.Sub(sess.LastActiveAt) > uploadIdleTimeout || now.Sub(sess.CreatedAt) > uploadTotalTimeout {
@@ -70,6 +74,9 @@ func (s *Server) checkActiveUploadLocked(uploadID string, now time.Time) (*uploa
 	if err := store.LoadErr(s.sessionPath(uploadID), &sess); err != nil {
 		return nil, &publish.APIError{StatusCode: 404, Code: "upload_not_found"}
 	}
+	if sess.UploadID != uploadID {
+		return nil, &publish.APIError{StatusCode: 404, Code: "upload_not_found"}
+	}
 	if now.Sub(sess.LastActiveAt) > uploadIdleTimeout || now.Sub(sess.CreatedAt) > uploadTotalTimeout {
 		if err := s.rollbackSessionLocked(sess, now); err != nil {
 			return nil, err
@@ -77,7 +84,7 @@ func (s *Server) checkActiveUploadLocked(uploadID string, now time.Time) (*uploa
 		return nil, &publish.APIError{StatusCode: 404, Code: "upload_not_found"}
 	}
 	st, ok := s.readStateLocked(sess.Author, sess.Title, sess.Num)
-	if !ok || st.UploadID != sess.UploadID {
+	if !ok || st.State != publish.StateUploading || st.UploadID != sess.UploadID {
 		return nil, &publish.APIError{StatusCode: 404, Code: "upload_not_found"}
 	}
 	return &sess, nil
@@ -185,16 +192,17 @@ func (s *Server) removeSessionByIDLocked(uploadID string) error {
 // 各步骤全部尝试执行，返回合并后的错误。调用方须持有 s.mu。
 func (s *Server) rollbackSessionLocked(sess uploadSession, now time.Time) error {
 	var errs []error
+	prev, prevHash := normalizePrev(sess.Prev, sess.PrevHash)
 	if st, ok := s.readStateLocked(sess.Author, sess.Title, sess.Num); ok && st.UploadID == sess.UploadID {
-		if sess.Prev == "" || sess.Prev == publish.StateAbsent {
+		if prev == publish.StateAbsent {
 			if err := s.clearStateLocked(sess.Author, sess.Title, sess.Num); err != nil {
 				errs = append(errs, err)
 			}
 		} else {
 			if err := s.saveStateLocked(sess.Author, sess.Title, sess.Num, chapterState{
 				Num:       sess.Num,
-				State:     sess.Prev,
-				Hash:      sess.PrevHash,
+				State:     prev,
+				Hash:      prevHash,
 				UpdatedAt: now,
 			}); err != nil {
 				errs = append(errs, err)
@@ -209,22 +217,27 @@ func (s *Server) rollbackSessionLocked(sess uploadSession, now time.Time) error 
 			errs = append(errs, err)
 		}
 	}
+	// 重算总时长是 best-effort：book.json 损坏等只记录，不能把回退的 404/200 变成 500。
 	if err := s.recomputeBookTotalLocked(sess.Author, sess.Title); err != nil {
-		errs = append(errs, err)
+		s.logf("重算 %s/%s 总时长失败: %v\n", sess.Author, sess.Title, err)
 	}
 	return errors.Join(errs...)
 }
 
-// abortUpload 主动中止会话并回退。
-func (s *Server) abortUpload(uploadID string) error {
+// abortUpload 主动中止会话并回退，成功返回回退后的稳定状态。
+func (s *Server) abortUpload(uploadID string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	sess, err := s.checkActiveUploadLocked(uploadID, now)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return s.rollbackSessionLocked(*sess, now)
+	if err := s.rollbackSessionLocked(*sess, now); err != nil {
+		return "", err
+	}
+	prev, _ := normalizePrev(sess.Prev, sess.PrevHash)
+	return prev, nil
 }
 
 // countOtherUploadsLocked 统计除本章之外的活动会话数（同章重开不占名额）。
@@ -241,7 +254,7 @@ func (s *Server) countOtherUploadsLocked(author, title string, num int) int {
 		}
 		var sess uploadSession
 		if err := store.LoadErr(filepath.Join(s.uploadsDir(), e.Name()), &sess); err != nil {
-			n++
+			// 损坏会话不计入活动会话上限
 			continue
 		}
 		if sess.Author == author && sess.Title == title && sess.Num == num {
@@ -342,7 +355,7 @@ func (s *Server) beginUpload(author, title string, num int, m publish.ChapterMan
 	// 计算上一个稳定状态与哈希。
 	st, stOK := s.readStateLocked(author, title, num)
 	stateFileExists := false
-	if _, err := os.Stat(s.statePath(author, title, num)); err == nil {
+	if _, err := os.Stat(s.statePath(author, title, num)); err == nil || !os.IsNotExist(err) {
 		stateFileExists = true
 	}
 	var prev, prevHash string
@@ -409,8 +422,9 @@ func (s *Server) beginUpload(author, title string, num int, m publish.ChapterMan
 		return nil, err
 	}
 	if err := s.dropOldUploadsLocked(author, title, num, uploadID, oldStateUploadID); err != nil {
-		// 新会话已是活动会话，旧会话因状态不匹配也已失效；把清理错误交给调用方。
-		return &sess, err
+		// 新状态/新会话已持久化：旧会话清理是 best-effort，只记录。
+		// 旧会话因新状态的 UploadID 不再匹配而失效，后续 expire 也会清理。
+		s.logf("beginUpload 清理旧会话 %s/%s/%d 失败: %v\n", author, title, num, err)
 	}
 	return &sess, nil
 }
@@ -507,10 +521,19 @@ func (s *Server) recoverUploading() error {
 				if st.State != publish.StateUploading {
 					continue
 				}
-				// 回退位置以状态文件名（NN.json）为准，不用文件内 st.Num。
-				num, err := chapterNumFromStateFile(f.Name())
-				if err != nil {
-					errs = append(errs, fmt.Errorf("状态文件名 %s: %w", path, err))
+				// 回退位置以规范状态文件名（<NN>.json，%02d）为准，不用文件内 st.Num。
+				num, nameErr := chapterNumFromStateFile(f.Name())
+				if nameErr != nil || f.Name() != fmt.Sprintf("%02d.json", num) {
+					if nameErr == nil {
+						nameErr = fmt.Errorf("非规范状态文件名 %q，应为 %q", f.Name(), fmt.Sprintf("%02d.json", num))
+					}
+					affected[bookKey{author, title}] = true
+					quarantined := path + ".invalid"
+					if err := os.Rename(path, quarantined); err != nil {
+						errs = append(errs, fmt.Errorf("隔离非规范状态 %s 失败: %v（%v）", path, err, nameErr))
+					} else {
+						errs = append(errs, fmt.Errorf("状态 %s 非规范，已隔离为 %s: %v", path, quarantined, nameErr))
+					}
 					continue
 				}
 				affected[bookKey{author, title}] = true
