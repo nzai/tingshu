@@ -2,17 +2,19 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use subagent-driven-development (recommended) or executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在分叉公共 base 上落地冻结的发布契约共享包 `internal/publish`，把任务队列抽到 `internal/jobs`，并把 sh 上的 `tingshu serve` 精简为只读播放 + 服务端书库维护 + 发布/维护 API 的轻量服务。
+**Goal:** 先落地两端共用的公共 base（Task 1–3：`internal/jobs` 与冻结的发布契约共享包 `internal/publish`，含黄金向量测试，合入 `main`），再把 sh 上的 `tingshu serve` 精简为只读播放 + 服务端书库维护 + 发布/维护 API 的轻量服务。
 
-**Architecture:** 同一 Go 模块、两个部署角色：本计划只覆盖 sh 侧 `serve` 与两端共用的 `internal/publish`/`internal/jobs`（Windigo 桌面客户端由另一份计划从同一个 base 出发并 import 这些包）。`internal/publish` 只放冻结的 wire 类型、白名单/哈希/清单校验和 HTTP 客户端；服务端在 `internal/server` 内用 `internal/store` 持久化章状态与上传会话，暂存目录与 `data/library` 同在 `data_dir` 文件系统下，commit 校验通过后原子替换章节目录；播放页 `/` 只读，维护操作集中在独立页面 `/library` 与其 `/api/library/admin/...` 接口。
+**Architecture:** 同一 Go 模块、两个部署角色：本计划先交付两端共用的公共 base（Task 1–3：`internal/jobs` + `internal/publish`，先合入 `main`），再覆盖 sh 侧 `serve` 的实现（Task 4–11）；Windigo 桌面客户端由客户端计划从含该公共 base 的同一个 `main` 出发并 import 这些包。`internal/publish` 只放冻结的 wire 类型、白名单/哈希/清单校验和 HTTP 客户端；服务端在 `internal/server` 内用 `internal/store` 持久化章状态与上传会话，暂存目录与 `data/library` 同在 `data_dir` 文件系统下，commit 校验通过后原子替换章节目录；播放页 `/` 只读，维护操作集中在独立页面 `/library` 与其 `/api/library/admin/...` 接口。
 
 **Tech Stack:** Go 1.27.1、标准库 `net/http`/`crypto/sha256`/`encoding/json`、`github.com/spf13/cobra`、`gopkg.in/yaml.v3`、原生 `web/` 静态资源（`embed`，无构建链）。
 
-**Spec:** `docs/superpowers/specs/2026-12-21-studio-player-split-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-21-studio-player-split-design.md` 与 `docs/superpowers/specs/2026-12-21-publish-contract.md`（独立契约文档；协议细节与黄金向量以该文档为准）
 
 ## Global Constraints
 
 - 模块路径 `github.com/nzai/tingshu`，Go 1.27.1（`go.mod`），依赖已 `vendor/`；`make test` / `make build` 不联网（`Makefile` 已设 `GOCACHE`/`GOMODCACHE`/`GOPROXY`/`GOSUMDB`）。
+- **公共 base 与分支（Task 1–3 先落 `main`）**：Task 1–3 先在 `main` 上交付共享 `internal/jobs`（从 `internal/server/jobs.go` 原样抽出，API/语义不变）与共享 `internal/publish`（wire 类型/常量、`IsAllowedFile`、`ContentHash`、`ValidateManifest`、`BuildManifest`、`APIError`、HTTP 客户端 `NewClient`/`BookStatus`/`Begin`/`UploadFile`/`Commit`/`Abort`，含契约文档黄金向量测试）；`make test` / `make build` 通过后合入 `main`。之后 sh 服务端分支与台式机客户端分支都从该 `main` 建分支并 import 这两个共享包，不各自实现协议类型/哈希/校验。契约变更顺序：先改契约文档 → 改共享包与契约测试 → 两端再适配。
+- **契约事实来源**：所有协议细节（路径、字段、错误码、状态、超时与黄金向量）以 `docs/superpowers/specs/2026-12-21-publish-contract.md` 为准；本计划中的接口摘要是实现提示，若与契约文档冲突，以契约文档为准。
 - 所有 JSON 读写走 `internal/store`（`store.Save` 原子写、编码失败返回错误；`store.Load` / `LoadErr`）；不得手写 `os.WriteFile` 存 JSON；不引入数据库。
 - 书库布局 `data/library/<作者>/<书名>/book.json` 与 `chapters/NN/{meta.json,script.txt,cues.json,source.json,align.json,audio.mp3,fig-*.png}`；serve 只保留播放产物，不接收 `source.pdf`、`done.json`、`figcache.json`、`pronounce.json`。
 - `done.json` 缓存键保持原格式：`ttsKey = hash(body|voice|rate)`、`chapterKey = hash(text|voice|rate)`，不得加入引擎名或新字段。
@@ -35,6 +37,8 @@
 5. **旧数据兼容 + 下架/删除生命周期 + 总时长重算。** 无状态文件的历史书按 `ready` 可播且 `/api/publish/...` 返回实际内容哈希；`off_shelf` 不出现在 `/api/library` 且 `/api/chapter`、`/api/audio` 返回 409；恢复后回 `ready`；每次 commit、删除单章、下架/恢复后 `book.json.total_seconds` 按各 `ready` 章的 `meta.json` 重算（排除 `off_shelf`/`uploading`），多章混合时不沿用旧值。测试：Task 4 `TestLegacyStateAndTotalRecompute`、Task 5 `TestCommitReplacesAtomicallyAndRecomputesTotal`、Task 7 `TestLibraryFiltersAndMarksStates`、Task 8 `TestOffShelfRestoreAndDeleteChapter`。
 
 ---
+
+> **公共 base（Task 1–3）**：这三个任务先在 `main` 上完成并合入 `main`。之后 sh 服务端分支从该 `main` 起做 Task 4–11；台式机客户端分支从同一个 `main` 起执行客户端计划（Task 1–8）。两端都 import 共享 `internal/jobs` 与 `internal/publish`，不各自定义协议类型/哈希/校验。
 
 ### Task 1: 抽取 `internal/jobs` 共享任务队列
 
@@ -126,6 +130,7 @@ func TestJobJSONShapeUnchanged(t *testing.T) {
   - `func ValidateManifest(files []FileEntry) error`
   - `func BuildManifest(chapterDir string) (ChapterManifest, error)`
 - 未冻结的内部错误码（服务端/测试共用，不对外文档化）：非法清单返回 `*APIError{StatusCode: 422, Code: "invalid_manifest", Detail: ...}`；缺必需文件返回 `*APIError{StatusCode: 422, Code: CodeMissingRequiredFiles, Detail: 缺失文件名升序}`。
+- Consumes（契约事实来源）: `docs/superpowers/specs/2026-12-21-publish-contract.md` 第 5、8 节；`TestContentHashGoldenVectors` 的期望值逐字取自该文档 8.2，不得在测试中自行重算。共享包的契约测试必须断言两个黄金向量，并通过后作为公共 base 合入 `main`。
 
 - [ ] **Step 1: 写失败测试** `internal/publish/manifest_test.go`
 
@@ -165,6 +170,23 @@ func TestContentHashCanonical(t *testing.T) {
 	b := []FileEntry{a[1], a[0]}
 	if hb, _ := ContentHash(b); hb != got {
 		t.Fatalf("输入顺序不同应得到同一哈希: %s vs %s", got, hb)
+	}
+}
+
+// TestContentHashGoldenVectors 的期望值逐字取自契约文档
+// docs/superpowers/specs/2026-12-21-publish-contract.md 第 8.2 节；
+// 实现须按 path 升序排序并输出紧凑 JSON 数组，空切片/空输入必须是 [] 而不是 null。
+func TestContentHashGoldenVectors(t *testing.T) {
+	empty := []FileEntry{}
+	if got, err := ContentHash(empty); err != nil || got != "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945" {
+		t.Fatalf("ContentHash([]) = %q, err=%v", got, err)
+	}
+	unordered := []FileEntry{
+		{Path: "b.txt", SHA256: "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d", Size: 1},
+		{Path: "a.txt", SHA256: "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb", Size: 1},
+	}
+	if got, err := ContentHash(unordered); err != nil || got != "304711686ed3d8eb2b1426fd7774188d4e765abef14676dfd1578080db9fbcc0" {
+		t.Fatalf("ContentHash(unordered) = %q, err=%v", got, err)
 	}
 }
 
@@ -292,7 +314,7 @@ func TestBuildManifest(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败** — `go test ./internal/publish/ -run 'Test(ContentHashCanonical|IsAllowedFile|ValidateManifest|BuildManifest)'` → FAIL（包不存在/编译失败）。
+- [ ] **Step 2: 运行测试确认失败** — `go test ./internal/publish/ -run 'Test(ContentHashCanonical|ContentHashGoldenVectors|IsAllowedFile|ValidateManifest|BuildManifest)'` → FAIL（包不存在/编译失败）。
 
 - [ ] **Step 3: 实现冻结类型与错误** `internal/publish/types.go`
   - 按 Interfaces 原样写常量、`RequiredFiles`、结构体与 JSON tag（`RequiredFiles` 用 `[]string` 值拷贝风险：`ValidateManifest`/`BuildManifest` 内部只读，不修改）。
@@ -301,11 +323,11 @@ func TestBuildManifest(t *testing.T) {
 
 - [ ] **Step 4: 实现白名单、哈希、校验与扫描** `internal/publish/manifest.go`
   - `IsAllowedFile(name)`：拒绝空串、`"."`、`".."`、含 `/` 或 `\` 或 NUL、以 `.` 开头、含 `..`、`filepath.Base(name) != name`；精确匹配 `meta.json`/`script.txt`/`cues.json`/`source.json`/`align.json`/`audio.mp3`；或以 `"fig-"` 开头、以 `".png"` 结尾且长度 > `len("fig-.png")`（中间部分仅允许 `[A-Za-z0-9._-]` 且不含 `..`）。
-  - `ContentHash(files)`：复制切片后按 `Path` 升序排序（`sort.Slice`，同 path 保持输入顺序或由 Validate 保证唯一），对紧凑 JSON 数组（`json.Marshal([]FileEntry)` 会按字段声明顺序输出 `path,sha256,size`，不缩进）求 `sha256.Sum256`，返回小写 hex；编码错误返回 error（实际不会发生）。
+  - `ContentHash(files)`：复制切片后按 `Path` 升序排序（`sort.Slice`，同 path 保持输入顺序或由 Validate 保证唯一），对紧凑 JSON 数组（`json.Marshal([]FileEntry)` 会按字段声明顺序输出 `path,sha256,size`，不缩进）求 `sha256.Sum256`，返回小写 hex；空切片/`nil` 必须序列化为 `[]` 而不是 `null`（用 `append([]FileEntry{}, files...)` 保证非 nil）；编码错误返回 error（实际不会发生）。实现必须命中契约文档 8.2 的两个黄金向量。
   - `ValidateManifest(files)`：逐项检查 `IsAllowedFile`、sha256 为 64 位小写 hex（`[0-9a-f]{64}`）、`Size >= 0`、`Path` 不重复；非法返回 `*APIError{422,"invalid_manifest", detail}`；收集 `RequiredFiles` 中未出现的文件名并升序，非空时返回 `*APIError{422, CodeMissingRequiredFiles, missing}`（先做项级校验，再检查必需集合）。
   - `BuildManifest(chapterDir)`：`os.ReadDir(chapterDir)`；只取常规文件且 `IsAllowedFile(name)`；读文件算 sha256 与 size（流式 `io.Copy` 到 `sha256.New()`）；按 `Path` 升序；调用 `ValidateManifest`（缺必需文件返回对应 422 错误）；`Hash = ContentHash(files)`；返回 `ChapterManifest{Hash, Files}`。
 
-- [ ] **Step 5: 跑测试确认通过** — `go test ./internal/publish/ -run 'Test(ContentHashCanonical|IsAllowedFile|ValidateManifest|BuildManifest)' -v` → PASS。
+- [ ] **Step 5: 跑测试确认通过** — `go test ./internal/publish/ -run 'Test(ContentHashCanonical|ContentHashGoldenVectors|IsAllowedFile|ValidateManifest|BuildManifest)' -v` → PASS（含契约文档两个黄金向量）。
 
 - [ ] **Step 6: 提交** — `git add internal/publish && git commit -m "feat(publish): 冻结发布契约类型、哈希与清单校验"`。
 
@@ -2060,7 +2082,6 @@ func TestExampleConfigIsServeOnly(t *testing.T) {
 
 ## 自审记录（计划编写时）
 
-- **Spec 覆盖**：设计文档 5.3 的全部发布端点/维护端点/清单完整性/哈希算法/状态与错误码落在 Task 2–8；5.4 状态机、超时与启动清理落在 Task 4–6；5.5 播放页与维护页分离落在 Task 9–10；5.7 文档与配置落在 Task 11；6 契约先行共享包 `internal/publish`（含客户端）落在 Task 2–3，客户端复用 `internal/jobs` 落在 Task 1。
+- **Spec 覆盖**：独立契约文档 `docs/superpowers/specs/2026-12-21-publish-contract.md`（及设计文档 5.3 摘要）的全部发布端点/维护端点/清单完整性/哈希算法/状态与错误码落在 Task 2–8；契约文档第 6 节（设计文档 5.4）状态机、超时与启动清理落在 Task 4–6；设计文档 5.5 播放页与维护页分离落在 Task 9–10；5.7 文档与配置落在 Task 11；设计文档第 6 节/契约变更顺序的公共 base `internal/publish`（含 HTTP 客户端与黄金向量测试）落在 Task 2–3，共享 `internal/jobs` 落在 Task 1；Task 1–3 先合入 `main`，服务端分支再从该 `main` 起做 Task 4–11。
 - **类型一致性**：`publish` 中常量/类型/方法签名在 Task 2–3 定义后，Task 4–8 只引用不改名；服务端内部 `chapterState`/`uploadSession`/`adminChapter`/`adminBook` 在 Task 4/5/8 定义并被后续任务复用。
 - **Review Focus 测试归属**：5 条风险分别由 Task 4（超时/启动清理/回退/重开）、Task 5（commit 校验失败与旧文件保留/原子替换/总时长）、Task 2/5/6/8（路径与白名单）、Task 7/8（旧数据、下架/恢复/删除与总时长）覆盖。
-

@@ -8,13 +8,14 @@
 
 **Tech Stack:** Go 1.27.1（`go.mod` 1.27.1、vendor、测试不联网）、`github.com/rodrigocfd/windigo`（v0.2.7+，纯 Go Win32 syscall，无 CGo）、Windows MCI（`winmm.dll` 的 `mciSendStringW`）播放/seek、`internal/publish`、`internal/jobs`、`internal/pipeline`、`internal/tts`、`internal/asr`、`internal/library`、`internal/store`、`internal/pdf`、`internal/llm`、`github.com/spf13/cobra`（`cmd/tingshu` 维护子命令）。
 
-**Spec:** `docs/superpowers/specs/2026-12-21-studio-player-split-design.md`（2026-12-21；契约 5.3/5.4 与规则已冻结）
+**Spec:** `docs/superpowers/specs/2026-12-21-studio-player-split-design.md`（2026-12-21；契约 5.3/5.4 与规则已冻结）与 `docs/superpowers/specs/2026-12-21-publish-contract.md`（独立契约文档；协议细节与黄金向量以该文档为准）
 
 ## Global Constraints
 
 - **Go 1.27**（`go.mod` 为 1.27.1）；`go.mod` 依赖已 vendor，`make test` / `make build` 不需要联网；测试用 fake 引擎、本地 `httptest` 假服务、临时假可执行文件，不引入真实 LLM/TTS/ASR 网络调用。
 - **客户端形态**：台式机客户端是 `github.com/rodrigocfd/windigo` 编译出的单个 Windows exe，纯 Go Win32 GUI，**无 CGo、无 WebView2、无 Node、无 Wails/Electron**；双击打开有窗口、无命令行黑框（`-ldflags "-s -w -H=windowsgui"`）。Windigo 相关代码只放在 `//go:build windows` 文件中，并提供 `//go:build !windows` 的 stub，保证 sh 上 `gofmt -l cmd internal web`、`make test`、`make build` 仍通过。Windows 依赖在台式机上 `go get` 获取，`go mod vendor` 提交；代理地址只在执行命令时临时设置，**不写入仓库/配置/Makefile**。
-- **分支与基线**：客户端分支从含 `internal/publish`（含 wire 类型、章内容哈希、校验、HTTP Client 与契约一致性测试）和 `internal/jobs`（原 `internal/server/jobs.go` 原样迁移，`NewJobs(stateDir string, run func(context.Context, *Job)) *Jobs` 及现有方法、`Job` 字段不变）的公共 base 起。**两个包的 API 已冻结，本计划只引用，不改名、不另行定义协议类型**。
+- **分支与基线**：客户端分支从含 `internal/publish`（含 wire 类型、章内容哈希、校验、HTTP Client 与契约一致性测试/黄金向量）和 `internal/jobs`（原 `internal/server/jobs.go` 原样迁移，`NewJobs(stateDir string, run func(context.Context, *Job)) *Jobs` 及现有方法、`Job` 字段不变）的公共 base 起。该公共 base 由服务端计划 `docs/superpowers/plans/2026-12-21-studio-serve.md` 的 Task 1–3 交付：先实现并合入 `main`，客户端与服务端两个分支再从该 `main` 建分支并 import 这两个包。**两个包的 API 已冻结，本计划只引用，不改名、不另行定义协议类型**。
+- **契约事实来源**：所有协议细节（路径、字段、错误码、状态、超时与黄金向量）以 `docs/superpowers/specs/2026-12-21-publish-contract.md` 为准；本计划中的接口摘要是实现提示，若与契约文档冲突，以契约文档为准。契约变更顺序：先改契约文档 → 改公共 base 共享包与契约测试 → 两端再适配。
 - **无数据库**：所有状态落在文件系统，JSON 读写一律走 `internal/store`（`store.Save` 原子写、`store.Load` / `store.LoadErr`）；沿用 `data/library/<作者>/<书名>/...` 完整草稿布局（`book.json`、`source.pdf`、`pronounce.json`、`figcache.json`、`chapters/NN/{meta.json, script.txt, cues.json, source.json, align.json, audio.mp3, done.json, fig-*.png}`）。
 - **缓存键不变**：`done.json` 的 `ttsKey = hash(body|voice|rate)`、`chapterKey = hash(text|voice|rate)`（`internal/pipeline` 既有实现），不加入引擎名或新字段。
 - **配音覆盖语义**：章节级覆盖存在 `chapters/NN/meta.json` 的 `engine/voice/rate`（空 = 沿用 `book.json` 的 `tts`）；`runChapter` 开工时从盘上重读覆盖；改章节配音只写覆盖，不手写 `done.json`。
@@ -74,9 +75,9 @@ internal/studio/player/*_test.go         新增：纯函数表测试 + fake Play
 README.md / AGENTS.md                   修改：客户端、配置、Windows 依赖安装、开发流程与验证
 ```
 
-公共 base 的冻结依赖（不在本计划修改）：
+公共 base 的冻结依赖（由服务端计划 Task 1–3 交付并合入 `main`；不在本计划修改）：
 
-- `internal/publish`：见 Global Constraints 的符号清单；只用作类型、`BuildManifest`/`ValidateManifest`、HTTP Client。
+- `internal/publish`：见 Global Constraints 的符号清单（含 HTTP 客户端 `NewClient`/`BookStatus`/`Begin`/`UploadFile`/`Commit`/`Abort` 与契约文档黄金向量测试）；只用作类型、`BuildManifest`/`ValidateManifest`、HTTP Client。
 - `internal/jobs`：`jobs.NewJobs(stateDir string, run func(context.Context, *jobs.Job)) *jobs.Jobs`；`*jobs.Job` 字段 `ID/Book/Chapter/From/Phase/Done/Err/Updated/Cur/Total/Sub/SubTotal/Frac/Started/ETA/Elapsed/Running`；方法 `Start(book string, chapter int, from string) *Job`、`Progress(job *Job, phase string, cur, total, sub, subTotal int)`、`UnfinishedFor(book string, chapter int) *Job`、`ForceTTSStep(id string)`、`HasUnfinishedFor(book string) bool`、`Forget(book string)`、`HasPendingFor(book string, chapter int, excludeID string) bool`、`Get(id string) (*Job, bool)`、`Active() []*Job`、`Finish(job *Job, err error)`。`Job.Book` 用书 id `"<作者>/<书名>"`，整本任务 `Chapter=0`。
 
 ---
