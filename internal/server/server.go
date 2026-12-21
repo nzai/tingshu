@@ -15,6 +15,7 @@ import (
 	"github.com/nzai/tingshu/internal/jobs"
 	"github.com/nzai/tingshu/internal/pdf"
 	"github.com/nzai/tingshu/internal/pipeline"
+	"github.com/nzai/tingshu/internal/publish"
 )
 
 // Server 把书库、认证与静态前端拼成一个 http.Handler。
@@ -111,7 +112,30 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/jobs", s.handleJobs)
 	mux.HandleFunc("/api/job", s.handleJob)
 
-	return s.withAccessLog(s.withAuth(mux))
+	browser := s.withAuth(mux)
+	publishAPI := s.withBearer(http.HandlerFunc(s.publishRouter))
+	dispatch := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.EscapedPath(), "/api/publish/") {
+			publishAPI.ServeHTTP(w, r)
+			return
+		}
+		browser.ServeHTTP(w, r)
+	})
+	return s.withAccessLog(dispatch)
+}
+
+// withBearer 只接受 Authorization: Bearer <token>；cookie 与 ?token= 一律不认。
+func (s *Server) withBearer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const prefix = "Bearer "
+		header := r.Header.Get("Authorization")
+		if !strings.HasPrefix(header, prefix) ||
+			!s.auth.CheckToken(strings.TrimPrefix(header, prefix)) {
+			writePublishJSON(w, http.StatusUnauthorized, publish.ErrorResponse{Error: "unauthorized"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // withAccessLog 把每条请求写进 data/access.log，手机上出问题时能看出是哪一步断了。
