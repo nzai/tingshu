@@ -235,6 +235,34 @@ func TestPlaybackLazyExpiresUploading(t *testing.T) {
 	}
 }
 
+func TestLibraryMaintenancePageRoute(t *testing.T) {
+	s, auth, _ := testServer(t)
+	webFS := fstest.MapFS{
+		"index.html":   &fstest.MapFile{Data: []byte("<html>player</html>")},
+		"library.html": &fstest.MapFile{Data: []byte(`<html><body><h1>书库维护</h1><div id="books"></div></body></html>`)},
+		"library.js":   &fstest.MapFile{Data: []byte(`fetch("/api/library/admin/books")`)},
+	}
+	s.web = webFS // 或重建 Server；确保测试不依赖真实 web 资源
+	// 未登录 401
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/library", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("未登录 /library = %d, want 401", rec.Code)
+	}
+	// cookie 可达且 no-store
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, withAuthCookie(s, auth, httptest.NewRequest(http.MethodGet, "/library", nil)))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "书库维护") || rec.Header().Get("Cache-Control") != "no-store, must-revalidate" {
+		t.Fatalf("/library = %d cc=%q body=%s", rec.Code, rec.Header().Get("Cache-Control"), rec.Body.String())
+	}
+	// 静态 js 可达
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, withAuthCookie(s, auth, httptest.NewRequest(http.MethodGet, "/library.js", nil)))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "/api/library/admin/books") {
+		t.Fatalf("/library.js = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestServeMinimalConfigBoots(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg := &config.Config{DataDir: dataDir} // 无 llm/tts/asr/poppler/ffmpeg

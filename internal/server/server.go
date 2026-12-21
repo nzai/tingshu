@@ -69,6 +69,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/", s.handleIndex)
+	mux.HandleFunc("/library", s.handleLibraryPage)
 	mux.HandleFunc("/api/library", s.handleLibrary)
 	mux.HandleFunc("/api/chapter", s.handleChapter)
 	mux.HandleFunc("/api/audio", s.handleAudio)
@@ -206,6 +207,17 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 不做缓存：手机 Safari 会缓存旧 JS，导致"电脑正常、手机白屏"这种幽灵问题
+	w.Header().Set("Cache-Control", "no-store, must-revalidate")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(raw)
+}
+
+func (s *Server) handleLibraryPage(w http.ResponseWriter, r *http.Request) {
+	raw, err := fs.ReadFile(s.web, "library.html")
+	if err != nil {
+		http.Error(w, "前端没打包进来", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store, must-revalidate")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write(raw)

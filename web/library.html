@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>书库维护 · tingshu</title>
+  <script>
+    try { document.documentElement.dataset.theme = localStorage.getItem("theme") || "shu"; } catch (e) {}
+  </script>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="lib-page">
+<main class="lib-wrap">
+  <header class="lib-head">
+    <h1>书库维护</h1>
+    <a class="lib-back" href="/">去听书</a>
+  </header>
+  <p id="msg" class="lib-msg" role="status" hidden></p>
+  <div id="books" class="lib-books"><p class="hint">正在加载书库…</p></div>
+</main>
+<script src="/library.js"></script>
+</body>
+</html>
