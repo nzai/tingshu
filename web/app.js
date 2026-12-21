@@ -101,7 +101,6 @@ window.addEventListener("unhandledrejection", (e) => {
   if (tree) tree.innerHTML = `<p class="hint">请求失败：${e.reason && e.reason.message ? e.reason.message : e.reason}</p>`;
 });
 
-let lastLib = null;
 async function loadLibrary() {
   const tree = $("#tree");
   try {
@@ -112,9 +111,8 @@ async function loadLibrary() {
       return;
     }
     const lib = await res.json();
-    lastLib = lib;
     if (!lib.authors || !lib.authors.length) {
-      tree.innerHTML = `<p class="hint">书库是空的。用「＋ 导入」传一本 PDF。</p>`;
+      tree.innerHTML = `<p class="hint">书库还是空的；用客户端上架章节后再来听。</p>`;
       return;
     }
     tree.innerHTML = "";
@@ -128,41 +126,29 @@ async function loadLibrary() {
         bd.className = "book";
         bd.dataset.book = b.id;
         bd.open = a.books.length === 1;
-        bd.innerHTML = `<summary><span class="bt">${esc(b.title)}${b.broken ? "（数据损坏）" : ""}</span>`
-          + `<button class="book-run" type="button" title="把这本书没生成的章节一次排进队列">▶ 全书</button>`
-          + `<button class="book-del" type="button" title="删除这本书（PDF、音频与生成结果）">删除</button></summary>`
-          + `<div class="progress" data-book="${esc(b.id)}" hidden>`
-          + `<div class="bar"><i></i></div><span class="txt"></span></div>`;
+        bd.innerHTML = `<summary><span class="bt">${esc(b.title)}${b.broken ? "（数据损坏）" : ""}</span></summary>`;
         for (const ch of b.chapters) {
-          const row = document.createElement("div");
-          row.className = "ch-row";
+          // absent / off_shelf 正常不会返回；出现时也不在播放页展示
+          if (ch.state === "absent" || ch.state === "off_shelf") continue;
           const btn = document.createElement("button");
-          btn.className = "ch" + (ch.ready ? "" : " pending");
+          btn.className = "ch";
           btn.dataset.book = b.id;
           btn.dataset.num = ch.num;
-          btn.innerHTML = `${ch.num}. ${esc(ch.title)}<span class="dur">${ch.seconds ? fmt(ch.seconds) : ""}</span>`;
-          btn.onclick = () => (ch.ready ? openChapter(b.id, ch.num, btn) : startBuild(b.id, ch.num, btn));
-          const re = document.createElement("button");
-          re.className = "ch-regen";
-          re.title = "重新生成（可选音色）";
-          re.textContent = "↻";
-          re.onclick = (e) => { e.stopPropagation(); openRegen(b.id, ch.num, btn); };
-          row.appendChild(btn);
-          row.appendChild(re);
-          bd.appendChild(row);
+          if (ch.state === "uploading") {
+            btn.classList.add("uploading");
+            btn.disabled = true;
+            btn.setAttribute("aria-disabled", "true");
+            btn.innerHTML = `${ch.num}. ${esc(ch.title)}<span class="dur">上传中</span>`;
+          } else if (ch.state === "ready" && ch.ready) {
+            btn.innerHTML = `${ch.num}. ${esc(ch.title)}<span class="dur">${ch.seconds ? fmt(ch.seconds) : ""}</span>`;
+            btn.onclick = () => openChapter(b.id, ch.num, btn);
+          } else {
+            btn.disabled = true;
+            btn.setAttribute("aria-disabled", "true");
+            btn.innerHTML = `${ch.num}. ${esc(ch.title)}<span class="dur">暂无音频</span>`;
+          }
+          bd.appendChild(btn);
         }
-        bd.querySelector(".book-run").onclick = (ev) => {
-          ev.preventDefault(); ev.stopPropagation();
-          runBook(b.id, bd);
-        };
-        bd.querySelector(".book-del").onclick = async (ev) => {
-          ev.preventDefault(); ev.stopPropagation();
-          if (!confirm(`删除《${b.title}》？\n会删掉 PDF、音频和所有生成结果，无法恢复。`)) return;
-          const res = await fetch("/api/book?book=" + encodeURIComponent(b.id), { method: "DELETE" });
-          const out = await res.json();
-          if (!res.ok) { alert(out.error || "删除失败"); return; }
-          await loadLibrary();
-        };
         ad.appendChild(bd);
       }
       tree.appendChild(ad);
@@ -172,30 +158,20 @@ async function loadLibrary() {
   }
 }
 
-// 轮询一个任务直到完成（重生流程用；不自动打开章节）
-async function watchJob(jobId, btn, num) {
-  const poll = async () => {
-    const st = await (await fetch(`/api/job?id=${jobId}`)).json();
-    if (!st.done) {
-      btn.innerHTML = `${num}. ${jobShort(st)}`;
-      setTimeout(poll, 2000);
-      return;
-    }
-    if (st.err) {
-      btn.innerHTML = `${num}. 重生失败`;
-      btn.title = st.err;
-      return;
-    }
-    await loadLibrary();
-    showCover(`第 ${num} 章已重生`, "点一下就能听");
-    setTimeout(hideCover, 1400);
-  };
-  setTimeout(poll, 1500);
-}
-
 // 没选章节时的欢迎页：用法提示 + 书库统计
 function renderEmpty(lib) {
   if (state.num) return;
+  let bookCount = 0;
+  for (const a of lib.authors || []) bookCount += (a.books || []).length;
+  if (!bookCount) {
+    $("#reader").innerHTML = `
+      <div class="empty">
+        <img class="logo" src="/icon.svg" alt="tingshu">
+        <h3>选一章开始</h3>
+        <p class="hint">书库还是空的；用客户端上架章节后再来听。</p>
+      </div>`;
+    return;
+  }
   let books = 0, chapters = 0, ready = 0, seconds = 0;
   for (const a of lib.authors) {
     for (const b of a.books) {
@@ -218,37 +194,13 @@ function renderEmpty(lib) {
         <div><b>${hours ? hours + " 小时 " : ""}${mins}</b><span>分钟音频</span></div>
       </div>
       <ul class="tips">
-        <li>点左侧任意一章开始听。没生成过的章会先排队生成，一章通常几分钟。</li>
+        <li>点左侧任意一章开始听。</li>
         <li>正文会跟着声音逐句高亮；右上角「看原文」切到英文原书，书里的图会出现在对应位置。</li>
-        <li>进度条可拖动，−15/+15 微调；关掉页面再回来，会从上次停下的地方继续。</li>
+        <li>进度条可拖动；关掉页面再回来，会从上次停下的地方继续。</li>
         <li>想跳到某一句：鼠标移到那行左边会冒出 ▶，点它就从这句开始播（手机上直接点那句）。</li>
-        <li>想加书：点「＋ 导入」传一本 PDF，认出章节后按需生成。</li>
         <li>手机上选中章节后侧栏会收起，点左上角「目录」再展开。</li>
       </ul>
     </div>`;
-}
-
-async function startBuild(book, num, btn) {
-  btn.classList.add("active");
-  btn.innerHTML = `${num}. 排队中…`;
-  showCover(`第 ${num} 章还没有音频`, "正在排队生成，好了会自动打开");
-  const res = await fetch("/api/build", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ book, n: num }),
-  });
-  if (!res.ok) { btn.innerHTML = `${num}. 启动失败`; return; }
-  const job = await res.json();
-  const poll = async () => {
-    const st = await (await fetch(`/api/job?id=${job.id}`)).json();
-    btn.innerHTML = `${num}. ${st.done ? (st.err ? "失败" : "好了，点开听") : jobShort(st)}`;
-    if (!st.done) $("#cover-text").textContent = `第 ${num} 章正在生成…`;
-    if (st.err) { $("#cover-text").textContent = "生成失败"; $("#cover-hint").textContent = st.err; }
-    if (!st.done) { setTimeout(poll, 2000); return; }
-    if (st.err) { btn.title = st.err; return; }
-    await loadLibrary();
-    openChapter(book, num, document.querySelector(`#tree .ch[data-book="${CSS.escape(book)}"][data-num="${num}"]`));
-  };
-  setTimeout(poll, 1500);
 }
 
 async function openChapter(book, num, btn, opts = {}) {
@@ -270,7 +222,7 @@ async function openChapter(book, num, btn, opts = {}) {
   audio.addEventListener("error", () => {
     if (!covered) return;
     covered = false;
-    showCover("这一章暂时打不开", "可能是音频还没生成，或网络中断。点右上角刷新重试");
+    showCover("这一章暂时没有音频", "可能是音频暂时不可用，或网络中断。点右上角刷新重试");
   }, { once: true });
   setTimeout(() => {
     if (!covered) return;
@@ -308,7 +260,7 @@ async function openChapter(book, num, btn, opts = {}) {
   updateClock();
   if (started) {
     started.catch(() => {
-      $("#subtitle").textContent = "这一章还没有音频，点章节会先生成";
+      $("#subtitle").textContent = "这一章暂时没有音频";
     });
   }
 }
@@ -431,7 +383,7 @@ function render() {
   reader.innerHTML = "";
   if (state.view === "source") return renderSource(reader);
   if (!state.cues.length) {
-    reader.innerHTML = `<p class="hint">这一章还没有生成音频。</p>`;
+    reader.innerHTML = `<p class="hint">这一章暂时没有音频。</p>`;
     return;
   }
   state.cues.forEach((c, i) => {
@@ -572,29 +524,6 @@ $("#theme-btn").onclick = () => {
   renderThemePanel();
 };
 
-$("#import-btn").onclick = () => { $("#import").hidden = false; loadEngines(); };
-$("#imp-cancel").onclick = () => { $("#import").hidden = true; };
-$("#import").onsubmit = async (e) => {
-  e.preventDefault();
-  const fd = new FormData();
-  const file = $("#imp-file").files[0];
-  if (!file) { $("#imp-msg").textContent = "先选一个 PDF"; return; }
-  fd.append("file", file);
-  const iv = pickedVoice($("#imp-voice"));
-  fd.append("engine", iv.engine);
-  fd.append("voice", iv.voice);
-  fd.append("rate", $("#imp-rate").value);
-  fd.append("author", $("#imp-author").value);
-  fd.append("title", $("#imp-title").value);
-  $("#imp-msg").textContent = "上传中…";
-  const res = await fetch("/api/books", { method: "POST", body: fd });
-  const body = await res.json();
-  if (!res.ok) { $("#imp-msg").textContent = body.error || "导入失败"; return; }
-  $("#imp-msg").textContent = `已导入《${body.title}》，识别 ${body.chapters} 章，正在排队生成…`;
-  $("#import").hidden = true;
-  await loadLibrary();
-  if ($("#imp-run").checked) await runBook(body.book, null);
-};
 // 目录抽屉：手机上是一个开关，两种状态下都能点
 $("#open-list").onclick = () => {
   document.body.classList.toggle("reading");
@@ -629,7 +558,7 @@ audio.addEventListener("loadedmetadata", () => {
   updateClock();
 });
 audio.addEventListener("error", () => {
-  $("#subtitle").textContent = "这一章还没有生成音频。";
+  $("#subtitle").textContent = "这一章暂时没有音频。";
 });
 audio.addEventListener("play", updateClock);
 audio.addEventListener("pause", updateClock);
@@ -639,7 +568,6 @@ window.addEventListener("beforeunload", savePosition);
 
 applyVolume();
 loadLibrary().then(() => {
-  pollJobs();
   // 刷新页面后回到刚才那一章：位置仍然从 localStorage 恢复，只是不自动出声
   let last = null;
   try { last = JSON.parse(localStorage.getItem("last") || "null"); } catch (e) {}
@@ -648,167 +576,3 @@ loadLibrary().then(() => {
   }
 });
 requestAnimationFrame(tick);
-
-// 音色列表（引擎 + 音色摊平）：option 的 value 是 "engine|voice"
-let engineData = null;
-async function fetchEngines() {
-  if (engineData) return engineData;
-  try {
-    engineData = await (await fetch("/api/engines")).json();
-  } catch (e) {
-    engineData = { engines: [], voices: [], default: {} };
-  }
-  return engineData;
-}
-function voiceList(d) {
-  if (d.voices && d.voices.length) return d.voices;
-  const out = [];
-  for (const e of d.engines || []) {
-    for (const v of e.voices || []) {
-      const id = typeof v === "string" ? v : v.id;
-      const label = typeof v === "string" ? v : (v.label || v.id);
-      out.push({ engine: e.id, voice: id, label });
-    }
-  }
-  return out;
-}
-function fillVoiceSelect(sel, d, wantEngine, wantVoice) {
-  sel.innerHTML = "";
-  for (const v of voiceList(d)) {
-    const o = document.createElement("option");
-    o.value = v.engine + "|" + v.voice;
-    o.dataset.engine = v.engine;
-    o.dataset.voice = v.voice;
-    o.textContent = v.label || v.voice;
-    sel.appendChild(o);
-  }
-  const pick = (engine, voice) => {
-    const key = engine + "|" + (voice || "");
-    if ([...sel.options].some((o) => o.value === key)) { sel.value = key; return true; }
-    return false;
-  };
-  if (wantEngine) pick(wantEngine, wantVoice);
-  else if (d.default && d.default.engine) pick(d.default.engine, d.default.voice);
-}
-function pickedVoice(sel) {
-  const o = sel.selectedOptions[0];
-  if (!o) return { engine: "", voice: "" };
-  return { engine: o.dataset.engine || "", voice: o.dataset.voice || "" };
-}
-async function loadEngines() {
-  const d = await fetchEngines();
-  fillVoiceSelect($("#imp-voice"), d);
-  if (d.default && d.default.rate) $("#imp-rate").value = d.default.rate;
-}
-
-// 「用别的配音重生这一章」
-let regenCtx = null;
-async function openRegen(book, num, btn) {
-  const d = await fetchEngines();
-  regenCtx = { book, num, btn };
-  // 预选这一章当前生效的配音：章节覆盖 > 书的默认 > 全局默认
-  let want = { engine: "", voice: "" };
-  const b = findBook(book);
-  if (b && b.tts) {
-    want.engine = b.tts.engine || "";
-    want.voice = b.tts.voice || "";
-    if (b.tts.rate) $("#regen-rate").value = b.tts.rate;
-  }
-  const ch = b && (b.chapters || []).find((c) => c.num === num);
-  if (ch) {
-    if (ch.engine) want.engine = ch.engine;
-    if (ch.voice) want.voice = ch.voice;
-    if (ch.rate) $("#regen-rate").value = ch.rate;
-  }
-  fillVoiceSelect($("#regen-voice"), d, want.engine, want.voice);
-  $("#regen-title").textContent = `第 ${num} 章 · 选择音色重新生成`;
-  $("#regen-modal").hidden = false;
-}
-function findBook(id) {
-  if (!lastLib) return null;
-  for (const a of lastLib.authors || []) {
-    for (const b of a.books || []) if (b.id === id) return b;
-  }
-  return null;
-}
-$("#regen-cancel").onclick = () => { $("#regen-modal").hidden = true; };
-$("#regen-go").onclick = async () => {
-  if (!regenCtx) return;
-  const { book, num, btn } = regenCtx;
-  const v = pickedVoice($("#regen-voice"));
-  $("#regen-modal").hidden = true;
-  btn.innerHTML = `${num}. 排队中…`;
-  btn.classList.add("pending");
-  const res = await fetch("/api/regen", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      book, n: num, engine: v.engine, voice: v.voice, rate: $("#regen-rate").value,
-    }),
-  });
-  const job = await res.json();
-  if (!res.ok) { alert(job.error || "重生失败"); return; }
-  await watchJob(job.id, btn, num);
-};
-
-// 全书排队生成：把没生成的章节一次性交给服务端队列（已生成的会命中缓存被跳过）
-async function runBook(book, bd) {
-  await fetch("/api/buildall", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ book }),
-  });
-  pollJobsSoon();
-}
-
-const PHASE_LABEL = {
-  extracting: "抽取", describing: "读图表", narrating: "写朗读稿", aligning: "对齐",
-  synthesizing: "配音", packaging: "打包", queued: "排队中", running: "启动中", skipped: "跳过",
-};
-// 章节按钮上的短状态：阶段名 + 进度
-function jobShort(st) {
-  const l = PHASE_LABEL[st.phase] || st.phase;
-  if (st.phase === "synthesizing" && st.subtotal > 0) return `${l} ${st.sub}/${st.subtotal}`;
-  if (st.frac > 0) return `${l} ${Math.round(st.frac * 100)}%`;
-  return l;
-}
-function progressText(j) {
-  const l = PHASE_LABEL[j.phase] || j.phase;
-  let where = "";
-  if (j.chapter > 0) where = `第 ${j.chapter} 章 · `;
-  else if (j.total > 0) where = `第 ${j.cur}/${j.total} 章 · `;
-  let sub = "";
-  if (j.phase === "synthesizing" && j.subtotal > 0) sub = ` ${j.sub}/${j.subtotal} 块`;
-  const eta = j.eta ? ` · 还剩 ${j.eta}` : "";
-  return `${where}${l}${sub}${eta}`;
-}
-
-let activeJobIds = new Set();
-let jobTimer = null;
-function pollJobsSoon() {
-  if (jobTimer) return;
-  jobTimer = setTimeout(() => { jobTimer = null; pollJobs(); }, 600);
-}
-async function pollJobs() {
-  try {
-    const d = await (await fetch("/api/jobs")).json();
-    const jobs = d.jobs || [];
-    const ids = new Set(jobs.map((j) => j.id));
-    // 有任务刚结束 → 刷新书库（时长、ready 状态）
-    let finished = false;
-    for (const id of activeJobIds) if (!ids.has(id)) finished = true;
-    activeJobIds = ids;
-
-    document.querySelectorAll("#tree .progress").forEach((el) => {
-      const mine = jobs.filter((x) => x.book === el.dataset.book);
-      if (!mine.length) { el.hidden = true; return; }
-      // 正在跑的那个优先显示（排队中的可能不止一个，顺序随机会导致进度跳变）
-      const j = mine.find((x) => x.phase !== "queued") || mine[0];
-      el.hidden = false;
-      el.querySelector(".bar i").style.width = Math.min(100, (j.frac || 0) * 100).toFixed(1) + "%";
-      const more = mine.length > 1 ? `（另有 ${mine.length - 1} 个排队）` : "";
-      el.querySelector(".txt").textContent = progressText(j) + more;
-    });
-    if (finished) await loadLibrary();
-    if (jobs.length > 0) pollJobsSoon(); else if (finished) activeJobIds = new Set();
-  } catch (e) { /* 网络抖动，下一轮再试 */ }
-}

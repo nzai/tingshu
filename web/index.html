@@ -33,33 +33,10 @@
       </button>
     </div>
     <div class="tools">
-      <button id="import-btn" title="导入 PDF">＋ 导入</button>
       <button id="refresh" title="重新扫描书库">⟳ 刷新</button>
       <button id="close-list" title="收起目录">⌄ 收起</button>
     </div>
   </header>
-  <form id="import" hidden>
-    <p class="hint">导入一本 PDF。默认导入后自动生成整本；取消勾选则点开章节时才生成。</p>
-    <input id="imp-author" placeholder="作者（留空读 PDF 元数据）">
-    <input id="imp-title" placeholder="书名（留空读 PDF 元数据）">
-    <div class="imp-row">
-      <label for="imp-voice">音色</label>
-      <select id="imp-voice"></select>
-      <select id="imp-rate">
-        <option value="+8%">语速 +8%</option>
-        <option value="+0%">语速 0%</option>
-        <option value="-5%">语速 −5%</option>
-        <option value="-10%">语速 −10%</option>
-      </select>
-    </div>
-    <label class="imp-check"><input id="imp-run" type="checkbox" checked> 导入后立刻生成整本（翻译 + 配音）</label>
-    <input id="imp-file" type="file" accept="application/pdf">
-    <div class="row">
-      <button type="submit">开始导入</button>
-      <button type="button" id="imp-cancel">取消</button>
-    </div>
-    <p id="imp-msg" class="hint"></p>
-  </form>
   <nav id="tree"><p class="hint">正在扫描书库…</p></nav>
 </aside>
 
@@ -71,24 +48,6 @@
     <button id="view" class="tb" hidden title="在讲解稿和原书原文之间切换">看原文</button>
     <button id="reload" class="tb" title="重新加载页面（装成应用后浏览器没有刷新键）">⟳ 刷新</button>
   </header>
-
-  <div id="regen-modal" hidden>
-    <div class="modal">
-      <h3 id="regen-title">换个声音重生</h3>
-      <p class="hint">原文不重做，只重配这一章的音。</p>
-      <label>音色 <select id="regen-voice"></select></label>
-      <label>语速 <select id="regen-rate">
-        <option value="+8%">+8%</option>
-        <option value="+0%">0%</option>
-        <option value="-5%">−5%</option>
-        <option value="-10%">−10%</option>
-      </select></label>
-      <div class="row">
-        <button id="regen-go" type="button">确定</button>
-        <button id="regen-cancel" type="button">取消</button>
-      </div>
-    </div>
-  </div>
 
   <div id="cover" hidden>
     <div class="spinner" aria-hidden="true"></div>

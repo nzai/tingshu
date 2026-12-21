@@ -82,7 +82,8 @@ body{
 #tree .ch:hover{background:var(--hover); color:var(--fg)}
 #tree .ch.active{background:var(--hl); color:var(--fg); font-weight:600}
 #tree .ch .dur{color:var(--pagenum); font-size:11px; margin-left:6px; font-weight:400}
-#tree .ch.pending .dur::after{content:" · 待生成"; color:var(--accent)}
+#tree .ch.uploading, #tree .ch:disabled{opacity:.55; cursor:not-allowed}
+#tree .ch:disabled:hover{background:none; color:var(--body)}
 
 #stage{display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden}
 #titlebar{padding:13px 30px; border-bottom:1px solid var(--line); display:flex; gap:14px; align-items:center}
@@ -140,11 +141,6 @@ body{
 .empty .stats span{display:block; font-size:11px; color:var(--dim); margin-top:5px}
 .empty .tips{margin:0; padding-left:17px; color:var(--body); font-size:13px; line-height:2.05}
 .empty .tips li::marker{color:var(--pagenum)}
-
-#import{padding:10px 14px; border-bottom:1px solid var(--line); display:flex; flex-direction:column; gap:8px}
-#import input{background:var(--bg); border:1px solid var(--line); color:var(--fg); border-radius:7px; padding:7px 9px; font-size:13px}
-#import .row{display:flex; gap:8px}
-#import button{flex:1; background:var(--btn); color:var(--fg); border:1px solid var(--line); border-radius:7px; padding:7px; cursor:pointer; font-size:13px}
 
 #open-list{display:none}
 /* 「收起」只对手机有意义（把目录抽屉关掉）；桌面端三栏并排，没有可收的东西。
@@ -234,42 +230,4 @@ body{
   animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 
-.imp-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
-.imp-row label{font-size:12px; color:var(--dim)}
-.imp-row select{flex:1 1 110px; min-width:0; padding:6px 8px; font-size:12.5px;
-  border:1px solid var(--line); border-radius:8px; background:var(--btn); color:var(--fg)}
-
-/* 章节行 + 重生按钮 */
-.ch-row{display:flex; align-items:center; gap:2px}
-.ch-row .ch{flex:1 1 auto; min-width:0}
-.ch-regen{flex:0 0 auto; width:30px; height:30px; border:0; background:none; cursor:pointer;
-  color:var(--dim); font-size:14px; border-radius:8px; opacity:.45}
-.ch-row:hover .ch-regen{opacity:1}
-.ch-regen:hover{background:var(--btn); color:var(--accent); opacity:1}
-
-/* 重生对话框 */
-#regen-modal{position:fixed; inset:0; z-index:60; display:flex; align-items:center;
-  justify-content:center; background:rgba(0,0,0,.28); padding:20px}
-#regen-modal[hidden]{display:none}
-#regen-modal .modal{background:var(--bg); border:1px solid var(--line); border-radius:14px;
-  padding:18px; width:min(360px,100%); box-shadow:0 18px 50px var(--shadow);
-  display:flex; flex-direction:column; gap:12px}
-#regen-modal h3{margin:0; font-size:15px}
-#regen-modal label{display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--dim)}
-#regen-modal select{flex:1; padding:7px 8px; border:1px solid var(--line); border-radius:8px;
-  background:var(--btn); color:var(--fg); font-size:12.5px}
-#regen-modal .row{display:flex; gap:10px; justify-content:flex-end}
-
-.imp-check{display:flex; align-items:center; gap:6px; font-size:12.5px; color:var(--dim)}
-.book-run{margin-left:auto; font-size:11px; padding:2px 7px; border:1px solid var(--line);
-  border-radius:6px; background:none; color:var(--dim); cursor:pointer}
-.book-run:hover{color:var(--accent); border-color:var(--accent)}
 .book summary{display:flex; align-items:center; gap:6px}
-.progress{margin:4px 0 8px 2px; display:flex; flex-direction:column; gap:4px}
-.progress .bar{height:4px; border-radius:2px; background:var(--line); overflow:hidden}
-.progress .bar i{display:block; height:100%; width:0; background:var(--accent); transition:width .4s}
-.progress .txt{font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums}
-
-.book-del{margin-left:4px; font-size:11px; padding:2px 7px; border:1px solid var(--line);
-  border-radius:6px; background:none; color:var(--dim); cursor:pointer}
-.book-del:hover{color:#c0392b; border-color:#c0392b}
