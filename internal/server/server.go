@@ -76,9 +76,15 @@ func (s *Server) Handler() http.Handler {
 
 	browser := s.withAuth(mux)
 	publishAPI := s.withBearer(http.HandlerFunc(s.publishRouter))
+	adminAPI := s.withBrowserOrBearer(http.HandlerFunc(s.adminRouter))
 	dispatch := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.EscapedPath(), "/api/publish/") {
+		escaped := r.URL.EscapedPath()
+		if strings.HasPrefix(escaped, publishPathPrefix) {
 			publishAPI.ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(escaped, adminPathPrefix) {
+			adminAPI.ServeHTTP(w, r)
 			return
 		}
 		browser.ServeHTTP(w, r)
@@ -97,6 +103,45 @@ func (s *Server) withBearer(next http.Handler) http.Handler {
 			return
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+// withBrowserOrBearer 是维护 API 的认证：带 Authorization 头时只接受合法
+// Bearer <token>（失败 401，不回退 cookie）；否则依次接受有效 cookie 与
+// 有效的 ?token= 查询参数（不重定向，顺手下发 cookie）。
+func (s *Server) withBrowserOrBearer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := r.Header["Authorization"]; ok {
+			const prefix = "Bearer "
+			header := r.Header.Get("Authorization")
+			if !strings.HasPrefix(header, prefix) ||
+				!s.auth.CheckToken(strings.TrimPrefix(header, prefix)) {
+				writeErr(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		now := time.Now()
+		if c, err := r.Cookie(cookieName); err == nil && s.auth.Valid(c.Value, now) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if token := r.URL.Query().Get("token"); token != "" {
+			if !s.auth.CheckToken(token) {
+				writeErr(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+			http.SetCookie(w, &http.Cookie{
+				Name: cookieName, Value: s.auth.Issue(now),
+				Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
+				Secure: r.Header.Get("X-Forwarded-Proto") == "https",
+				MaxAge: int(s.auth.TTL.Seconds()),
+			})
+			next.ServeHTTP(w, r)
+			return
+		}
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
 	})
 }
 
