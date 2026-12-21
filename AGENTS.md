@@ -64,7 +64,7 @@ gofmt -w cmd internal web
 
 **目录识别（`internal/pipeline/plan.go`）**
 
-- `ParseTOC` 只看前十页的"像目录的页"（含 Contents 或 ≥3 条编号行），且只扫描前 30 页；支持 `CHAPTER n Title page`、无 `CHAPTER` 的 `n Title page`、折行标题；`ParseTOC` 失败才回退 `detectByHeadings`（只收章号+标题，支持 `SECTION n`）。改完用 `tingshu toc --book ...` 核对，可参考 `internal/pipeline/testdata/wizard_toc.txt` 和 `toc_num_test.go`。
+- `ParseTOC` 扫描前 30 页，只解析"像目录的页"（含 `Contents` 或 ≥3 条编号行；目录从第一页命中页连成一片到最后一页命中页后两页），支持 `CHAPTER n Title page`、无 `CHAPTER` 的 `n Title page`、折行标题；`ParseTOC` 失败才回退 `detectByHeadings`（只收章号+标题，支持 `SECTION n`，同章号去重）。改完用 `tingshu toc --book ...` 核对，可参考 `internal/pipeline/testdata/wizard_toc.txt` 和 `toc_num_test.go`。
 - 章节页码偏移优先 `detectOffset`（页眉 `CHAPTER n ... page`），失败再用页脚裸页码投票 `detectOffsetByPageNumber`。
 
 **前端（`web/`）**
