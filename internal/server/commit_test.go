@@ -2,12 +2,17 @@ package server
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
+	"time"
 
+	"github.com/nzai/tingshu/internal/config"
 	"github.com/nzai/tingshu/internal/library"
+	"github.com/nzai/tingshu/internal/pipeline"
 	"github.com/nzai/tingshu/internal/publish"
 	"github.com/nzai/tingshu/internal/store"
 )
@@ -488,4 +493,371 @@ func TestRecoverUploadingCanonicalFilenameTombstoneAndQuarantine(t *testing.T) {
 	if got := s.effectiveState("作者", "书", 2); got != publish.StateAbsent {
 		t.Fatalf("absent tombstone 不得回落 legacy ready: %q", got)
 	}
+}
+
+type advancingReader struct {
+	data     []byte
+	pos      int
+	advanced bool
+	advance  func()
+}
+
+func (r *advancingReader) Read(p []byte) (int, error) {
+	if !r.advanced {
+		r.advanced = true
+		r.advance()
+	}
+	if r.pos >= len(r.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data[r.pos:])
+	r.pos += n
+	return n, nil
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) {
+	return 0, errors.New("request body read failure")
+}
+
+func audioSHA(t *testing.T, m publish.ChapterManifest) string {
+	t.Helper()
+	for _, e := range m.Files {
+		if e.Path == "audio.mp3" {
+			return e.SHA256
+		}
+	}
+	t.Fatal("清单缺 audio.mp3")
+	return ""
+}
+
+func stageAllButAudio(t *testing.T, s *Server, uploadID string, m publish.ChapterManifest, srcDir string) {
+	t.Helper()
+	for _, e := range m.Files {
+		if e.Path == "audio.mp3" {
+			continue
+		}
+		f, err := os.Open(filepath.Join(srcDir, e.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.stageUploadFile(uploadID, e.Path, e.SHA256, f)
+		f.Close()
+		if err != nil {
+			t.Fatalf("stage %s: %v", e.Path, err)
+		}
+	}
+}
+
+func TestStageRefreshesLastActiveAtAfterLongUpload(t *testing.T) {
+	base := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	t.Run("long_put_then_immediate_commit_succeeds", func(t *testing.T) {
+		s, _, _ := testServer(t)
+		cur := base
+		s.now = func() time.Time { return cur }
+		m, src := manifestDirFixture(t)
+		sess, err := s.beginUpload("作者", "书", 1, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stageAllButAudio(t, s, sess.UploadID, m, src)
+		raw, err := os.ReadFile(filepath.Join(src, "audio.mp3"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := &advancingReader{data: raw, advance: func() { cur = cur.Add(11 * time.Minute) }}
+		if _, err := s.stageUploadFile(sess.UploadID, "audio.mp3", audioSHA(t, m), r); err != nil {
+			t.Fatal(err)
+		}
+		var saved uploadSession
+		if !store.Load(s.sessionPath(sess.UploadID), &saved) {
+			t.Fatal("缺 session")
+		}
+		if !saved.LastActiveAt.Equal(cur) {
+			t.Fatalf("LastActiveAt = %v, want 完成时间 %v", saved.LastActiveAt, cur)
+		}
+		// 长 PUT 完成后立即 commit：不应因请求开始时间已超过 10 分钟而被判超时。
+		if _, err := s.commitUpload(sess.UploadID); err != nil {
+			t.Fatalf("长 PUT 后立即 commit 应成功: %v", err)
+		}
+		if got := s.effectiveState("作者", "书", 1); got != publish.StateReady {
+			t.Fatalf("commit 后 state = %q, want ready", got)
+		}
+	})
+	t.Run("idle_after_completion_expires", func(t *testing.T) {
+		s, _, _ := testServer(t)
+		cur := base
+		s.now = func() time.Time { return cur }
+		m, src := manifestDirFixture(t)
+		sess, err := s.beginUpload("作者", "书", 1, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stageAllButAudio(t, s, sess.UploadID, m, src)
+		raw, err := os.ReadFile(filepath.Join(src, "audio.mp3"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := &advancingReader{data: raw, advance: func() { cur = cur.Add(11 * time.Minute) }}
+		if _, err := s.stageUploadFile(sess.UploadID, "audio.mp3", audioSHA(t, m), r); err != nil {
+			t.Fatal(err)
+		}
+		cur = cur.Add(uploadIdleTimeout + time.Second)
+		_, err = s.commitUpload(sess.UploadID)
+		mustServerAPIError(t, err, 404, "upload_not_found")
+	})
+}
+
+func prepareCommitRestoreFailure(t *testing.T) (*Server, string, string, publish.ChapterManifest) {
+	t.Helper()
+	s, _, bookDir := testServer(t)
+	ch1 := filepath.Join(bookDir, "chapters", "01")
+	writeTestFile(t, filepath.Join(ch1, "audio.mp3"), []byte("OLD-AUDIO"))
+	writeTestFile(t, filepath.Join(ch1, "script.txt"), []byte("old script"))
+	store.Save(s.statePath("作者", "书", 1), chapterState{Num: 1, State: publish.StateReady, Hash: "oldhash"})
+	m, src := manifestDirFixture(t)
+	sess, err := s.beginUpload("作者", "书", 1, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stageAll(t, s, sess.UploadID, m, src)
+	id := sess.UploadID
+	s.renameFn = func(old, new string) error {
+		if new == ch1 {
+			return errors.New("injected target restore failure")
+		}
+		return os.Rename(old, new)
+	}
+	_, err = s.commitUpload(id)
+	mustServerAPIError(t, err, 500, "replace_failed")
+	if _, err := os.Stat(ch1); !os.IsNotExist(err) {
+		t.Fatalf("替换失败后 target 应不存在: %v", err)
+	}
+	backup := s.stagingDir(id) + ".old"
+	if raw, err := os.ReadFile(filepath.Join(backup, "audio.mp3")); err != nil || string(raw) != "OLD-AUDIO" {
+		t.Fatalf("失败后旧版本应在 backup: %q err=%v", raw, err)
+	}
+	st, ok := s.readStateLocked("作者", "书", 1)
+	if !ok || st.State != publish.StateUploading || st.UploadID != id {
+		t.Fatalf("失败后状态应保留 uploading: %+v ok=%v", st, ok)
+	}
+	if _, err := os.Stat(s.sessionPath(id)); err != nil {
+		t.Fatalf("失败后 session 应保留: %v", err)
+	}
+	return s, ch1, id, m
+}
+
+func checkOldVersionPreserved(t *testing.T, s *Server, ch1, id string) {
+	t.Helper()
+	backup := s.stagingDir(id) + ".old"
+	if raw, err := os.ReadFile(filepath.Join(backup, "audio.mp3")); err != nil || string(raw) != "OLD-AUDIO" {
+		t.Fatalf("旧版本备份丢失: %q err=%v", raw, err)
+	}
+	st, ok := s.readStateLocked("作者", "书", 1)
+	if !ok || st.State != publish.StateUploading || st.UploadID != id {
+		t.Fatalf("失败后状态应保留 uploading: %+v ok=%v", st, ok)
+	}
+	if _, err := os.Stat(s.sessionPath(id)); err != nil {
+		t.Fatalf("失败后 session 应保留: %v", err)
+	}
+	if _, err := os.Stat(s.stagingDir(id)); err != nil {
+		t.Fatalf("失败后暂存应保留: %v", err)
+	}
+	if _, err := os.Stat(ch1); !os.IsNotExist(err) {
+		t.Fatalf("恢复失败时 target 不应被当作已恢复: %v", err)
+	}
+}
+
+func TestCommitRestoreFailurePreservesOldVersion(t *testing.T) {
+	t.Run("abort_restore_failure", func(t *testing.T) {
+		s, ch1, id, _ := prepareCommitRestoreFailure(t)
+		if _, err := s.abortUpload(id); err == nil {
+			t.Fatal("恢复旧版本失败时 abort 应返回错误")
+		}
+		checkOldVersionPreserved(t, s, ch1, id)
+	})
+	t.Run("abort_after_rename_recovers_old", func(t *testing.T) {
+		s, ch1, id, _ := prepareCommitRestoreFailure(t)
+		s.renameFn = nil
+		gotState, err := s.abortUpload(id)
+		if err != nil {
+			t.Fatalf("abort 恢复旧版本: %v", err)
+		}
+		if gotState != publish.StateReady {
+			t.Fatalf("abort 返回 state = %q, want ready", gotState)
+		}
+		if raw, _ := os.ReadFile(filepath.Join(ch1, "audio.mp3")); string(raw) != "OLD-AUDIO" {
+			t.Fatalf("旧音频未恢复: %q", raw)
+		}
+		if _, err := os.Stat(s.stagingDir(id) + ".old"); !os.IsNotExist(err) {
+			t.Fatalf(".old 应已清理: %v", err)
+		}
+		if _, err := os.Stat(s.sessionPath(id)); !os.IsNotExist(err) {
+			t.Fatalf("session 应已清理: %v", err)
+		}
+	})
+	t.Run("expire_restore_failure", func(t *testing.T) {
+		s, ch1, id, _ := prepareCommitRestoreFailure(t)
+		var sess uploadSession
+		if !store.Load(s.sessionPath(id), &sess) {
+			t.Fatal("缺 session")
+		}
+		sess.LastActiveAt = s.now().Add(-uploadIdleTimeout - time.Minute)
+		if err := store.Save(s.sessionPath(id), sess); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.expireUploads(); err == nil {
+			t.Fatal("恢复旧版本失败时 expire 应返回错误")
+		}
+		checkOldVersionPreserved(t, s, ch1, id)
+	})
+	t.Run("lazy_expire_restore_failure", func(t *testing.T) {
+		s, ch1, id, _ := prepareCommitRestoreFailure(t)
+		var sess uploadSession
+		if !store.Load(s.sessionPath(id), &sess) {
+			t.Fatal("缺 session")
+		}
+		sess.LastActiveAt = s.now().Add(-uploadIdleTimeout - time.Minute)
+		if err := store.Save(s.sessionPath(id), sess); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.effectiveState("作者", "书", 1); got != publish.StateUploading {
+			t.Fatalf("恢复失败后有效状态应仍为 uploading: %q", got)
+		}
+		checkOldVersionPreserved(t, s, ch1, id)
+	})
+	t.Run("retry_commit_succeeds_and_cleans_old", func(t *testing.T) {
+		s, ch1, id, m := prepareCommitRestoreFailure(t)
+		s.renameFn = nil
+		resp, err := s.commitUpload(id)
+		if err != nil {
+			t.Fatalf("重试 commit: %v", err)
+		}
+		if resp.State != publish.StateReady || resp.Hash != m.Hash {
+			t.Fatalf("resp = %+v", resp)
+		}
+		if raw, _ := os.ReadFile(filepath.Join(ch1, "audio.mp3")); string(raw) != "NEW-AUDIO" {
+			t.Fatalf("新音频未就位: %q", raw)
+		}
+		if _, err := os.Stat(s.stagingDir(id) + ".old"); !os.IsNotExist(err) {
+			t.Fatalf("重试成功后 .old 不应残留: %v", err)
+		}
+		if _, err := os.Stat(s.sessionPath(id)); !os.IsNotExist(err) {
+			t.Fatalf("重试成功后 session 不应残留: %v", err)
+		}
+		if entries, _ := os.ReadDir(filepath.Join(s.cfg.DataDir, "staging")); len(entries) != 0 {
+			t.Fatalf("重试成功后 staging 残留: %v", entries)
+		}
+		st, _ := s.readStateLocked("作者", "书", 1)
+		if st.State != publish.StateReady || st.Hash != m.Hash || st.Prev != "" || st.UploadID != "" {
+			t.Fatalf("重试后状态 = %+v", st)
+		}
+	})
+}
+
+func TestRecoverQuarantinesCorruptUnparseableStateName(t *testing.T) {
+	dataDir := t.TempDir()
+	dir := filepath.Join(dataDir, "state", "作者", "书X")
+	badPath := filepath.Join(dir, "abc.json")
+	writeTestFile(t, badPath, []byte("{broken"))
+	chDir := filepath.Join(dataDir, "library", "作者", "书X", "chapters", "01")
+	writeTestFile(t, filepath.Join(chDir, "audio.mp3"), []byte("KEEP"))
+	auth, err := NewAuthenticator("tok", dataDir, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+	if s.recoverErr == nil {
+		t.Fatal("损坏且文件名无法解析的状态文件应记录恢复错误")
+	}
+	if _, err := os.Stat(badPath); !os.IsNotExist(err) {
+		t.Fatalf("损坏的非规范状态文件应被隔离: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".invalid", "abc.json")); err != nil {
+		t.Fatalf("应隔离到 .invalid/abc.json: %v", err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(chDir, "audio.mp3")); err != nil || string(raw) != "KEEP" {
+		t.Fatalf("章节目录不应被触碰: %q err=%v", raw, err)
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".json") {
+			t.Fatalf("不应写出状态文件: %v", e.Name())
+		}
+	}
+}
+
+func TestStageAndCommitRejectInvalidSessionIdentity(t *testing.T) {
+	cases := []struct {
+		name, author, title string
+		num                 int
+	}{
+		{"bad_author", "../evil", "书", 1},
+		{"bad_title", "作者", "../evil", 1},
+		{"bad_num", "作者", "书", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, _ := testServer(t)
+			m, _ := manifestDirFixture(t)
+			const id = "badid"
+			now := time.Now()
+			sess := uploadSession{
+				UploadID: id, Author: tc.author, Title: tc.title, Num: tc.num,
+				Hash: m.Hash, Files: m.Files, Prev: publish.StateReady,
+				CreatedAt: now, LastActiveAt: now,
+			}
+			if err := store.Save(s.sessionPath(id), sess); err != nil {
+				t.Fatal(err)
+			}
+			_, err := s.stageUploadFile(id, "audio.mp3", audioSHA(t, m), strings.NewReader("NEW-AUDIO"))
+			mustServerAPIError(t, err, 500, "invalid_session")
+			_, err = s.commitUpload(id)
+			mustServerAPIError(t, err, 500, "invalid_session")
+			if _, err := os.Stat(filepath.Join(s.cfg.DataDir, "evil")); !os.IsNotExist(err) {
+				t.Fatalf("非法会话标识不应在书库外写文件: %v", err)
+			}
+		})
+	}
+}
+
+func TestStageLocalIOErrorVsReadError(t *testing.T) {
+	t.Run("request_read_error_is_400", func(t *testing.T) {
+		s, _, _ := testServer(t)
+		m, _ := manifestDirFixture(t)
+		sess, err := s.beginUpload("作者", "书", 1, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.stageUploadFile(sess.UploadID, "audio.mp3", audioSHA(t, m), failingReader{})
+		mustServerAPIError(t, err, 400, "read_failed")
+	})
+	t.Run("staging_create_failure_is_500", func(t *testing.T) {
+		s, _, _ := testServer(t)
+		m, _ := manifestDirFixture(t)
+		sess, err := s.beginUpload("作者", "书", 1, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(s.stagingDir(sess.UploadID)); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, s.stagingDir(sess.UploadID), []byte("block"))
+		_, err = s.stageUploadFile(sess.UploadID, "audio.mp3", audioSHA(t, m), strings.NewReader("NEW-AUDIO"))
+		mustServerAPIError(t, err, 500, "internal_error")
+	})
+	t.Run("session_save_failure_is_500", func(t *testing.T) {
+		s, _, _ := testServer(t)
+		m, _ := manifestDirFixture(t)
+		sess, err := s.beginUpload("作者", "书", 1, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(s.sessionPath(sess.UploadID)+".tmp", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.stageUploadFile(sess.UploadID, "audio.mp3", audioSHA(t, m), strings.NewReader("NEW-AUDIO"))
+		mustServerAPIError(t, err, 500, "internal_error")
+	})
 }

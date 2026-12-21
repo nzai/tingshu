@@ -136,6 +136,9 @@ func (s *Server) checkActiveUploadLocked(uploadID string, now time.Time) (*uploa
 	if sess.UploadID != uploadID {
 		return nil, &publish.APIError{StatusCode: 404, Code: "upload_not_found"}
 	}
+	if !validSegment(sess.Author) || !validSegment(sess.Title) || sess.Num <= 0 {
+		return nil, &publish.APIError{StatusCode: 500, Code: "invalid_session"}
+	}
 	if now.Sub(sess.LastActiveAt) > uploadIdleTimeout || now.Sub(sess.CreatedAt) > uploadTotalTimeout {
 		if err := s.rollbackSessionLocked(sess, now); err != nil {
 			return nil, err
@@ -247,11 +250,21 @@ func (s *Server) removeSessionByIDLocked(uploadID string) error {
 }
 
 // rollbackSessionLocked 仅当状态仍是该会话的 uploading（且 UploadID 匹配）时回退到
-// 归一化后的上一个稳定状态；absent 在章节目录存在时写显式 tombstone。随后删除
-// session 与暂存目录并 best-effort 重算书总时长。旧章节目录绝不触碰。
+// 归一化后的上一个稳定状态；absent 在章节目录存在时写显式 tombstone。若存在
+// 替换备份 .old，先恢复旧版本再写状态与清理；恢复失败则保留 .old、暂存、session
+// 与 uploading 状态并返回错误，交由启动恢复重试，绝不删除唯一旧版本。
 // 各步骤全部尝试执行，返回合并后的状态/会话/暂存清理错误。调用方须持有 s.mu。
 func (s *Server) rollbackSessionLocked(sess uploadSession, now time.Time) error {
+	if !validSegment(sess.Author) || !validSegment(sess.Title) || sess.Num <= 0 {
+		return fmt.Errorf("回退会话标识非法: %q/%q/%d", sess.Author, sess.Title, sess.Num)
+	}
 	var errs []error
+	if isSafeNameSegment(sess.UploadID) {
+		target := s.chapterDir(sess.Author, sess.Title, sess.Num)
+		if err := s.restoreUploadBackupLocked(sess.UploadID, target); err != nil {
+			return fmt.Errorf("回退前恢复旧版本失败: %w", err)
+		}
+	}
 	prev, prevHash := normalizePrev(sess.Prev, sess.PrevHash)
 	if st, ok := s.readStateLocked(sess.Author, sess.Title, sess.Num); ok &&
 		st.State == publish.StateUploading && st.UploadID == sess.UploadID {
@@ -692,7 +705,12 @@ func (s *Server) recoverUploading() error {
 
 				var st chapterState
 				if loadErr := store.LoadErr(path, &st); loadErr != nil {
-					if nameOK && !canonical {
+					if !nameOK {
+						errs = append(errs, fmt.Errorf("读非规范状态 %s 失败: %w，已隔离", path, loadErr))
+						if qErr := s.quarantineStateFileLocked(path); qErr != nil {
+							errs = append(errs, fmt.Errorf("隔离非规范状态 %s 失败: %w", path, qErr))
+						}
+					} else if !canonical {
 						errs = append(errs, fmt.Errorf("读非规范状态 %s 失败: %w，已隔离", path, loadErr))
 						if qErr := s.quarantineStateFileLocked(path); qErr != nil {
 							errs = append(errs, fmt.Errorf("隔离非规范状态 %s 失败: %w", path, qErr))

@@ -35,6 +35,13 @@ func (s *Server) renamePath(old, new string) error {
 	return os.Rename(old, new)
 }
 
+// internalIOError 把服务端本地 IO 失败（建文件/写文件/重命名/存会话等）映射成
+// 500 internal_error，与客户端请求体读取失败（400 read_failed）区分开。
+func (s *Server) internalIOError(what string, err error) error {
+	s.logf("%s: %v\n", what, err)
+	return &publish.APIError{StatusCode: 500, Code: "internal_error"}
+}
+
 // stageUploadFile 把一个清单文件流式写入 data/staging/<uploadId>/<name>：
 // 同时计数与计算 sha256，大小/哈希/manifest 校验全部通过后才原子替换到目标名。
 func (s *Server) stageUploadFile(uploadID, name, sha256Hex string, r io.Reader) (int64, error) {
@@ -67,25 +74,56 @@ func (s *Server) stageUploadFile(uploadID, name, sha256Hex string, r io.Reader) 
 
 	staging := s.stagingDir(uploadID)
 	if err := os.MkdirAll(staging, 0o755); err != nil {
-		return 0, err
+		return 0, s.internalIOError("创建暂存目录", err)
 	}
 	partPath := filepath.Join(staging, name+".part")
 	f, err := os.Create(partPath)
 	if err != nil {
-		return 0, err
+		return 0, s.internalIOError("创建暂存文件", err)
 	}
 	h := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(r, s.maxUploadFileBytes+1))
-	closeErr := f.Close()
-	if copyErr != nil {
+	buf := make([]byte, 32*1024)
+	var n int64
+	var readFailed, tooLarge bool
+	var localErr error
+	for {
+		nr, rerr := r.Read(buf)
+		if nr > 0 {
+			if n+int64(nr) > s.maxUploadFileBytes {
+				tooLarge = true
+				break
+			}
+			if _, werr := f.Write(buf[:nr]); werr != nil {
+				localErr = werr
+				break
+			}
+			_, _ = h.Write(buf[:nr])
+			n += int64(nr)
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			readFailed = true
+			break
+		}
+	}
+	if localErr == nil && !tooLarge && !readFailed {
+		if cerr := f.Close(); cerr != nil {
+			localErr = cerr
+		}
+	} else {
+		_ = f.Close()
+	}
+	if localErr != nil {
+		_ = os.Remove(partPath)
+		return 0, s.internalIOError("写入暂存文件", localErr)
+	}
+	if readFailed {
 		_ = os.Remove(partPath)
 		return 0, &publish.APIError{StatusCode: 400, Code: "read_failed"}
 	}
-	if closeErr != nil {
-		_ = os.Remove(partPath)
-		return 0, closeErr
-	}
-	if n > s.maxUploadFileBytes {
+	if tooLarge {
 		_ = os.Remove(partPath)
 		return 0, &publish.APIError{StatusCode: 413, Code: "file_too_large"}
 	}
@@ -99,11 +137,12 @@ func (s *Server) stageUploadFile(uploadID, name, sha256Hex string, r io.Reader) 
 	}
 	if err := os.Rename(partPath, filepath.Join(staging, name)); err != nil {
 		_ = os.Remove(partPath)
-		return 0, err
+		return 0, s.internalIOError("替换暂存文件", err)
 	}
-	sess.LastActiveAt = now
+	// 空闲超时以请求完成时间为准：长 PUT 结束不能立刻被判过期。
+	sess.LastActiveAt = s.now()
 	if err := store.Save(s.sessionPath(uploadID), sess); err != nil {
-		return n, err
+		return n, s.internalIOError("保存上传会话", err)
 	}
 	return n, nil
 }
@@ -192,9 +231,8 @@ func (s *Server) commitUpload(uploadID string) (*publish.CommitResponse, error) 
 		}
 		sum, sumErr := fileSHA256(p)
 		if sumErr != nil {
-			apiErr := &publish.APIError{StatusCode: 500, Code: "read_failed", Detail: []string{e.Path}}
 			s.rollbackCommitFailureLocked(*sess, now)
-			return nil, apiErr
+			return nil, s.internalIOError("读取暂存文件 "+e.Path, sumErr)
 		}
 		if sum != e.SHA256 {
 			apiErr := &publish.APIError{StatusCode: 422, Code: "hash_mismatch", Detail: []string{e.Path}}
@@ -214,7 +252,7 @@ func (s *Server) commitUpload(uploadID string) (*publish.CommitResponse, error) 
 	backup := staging + ".old"
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		s.rollbackCommitFailureLocked(*sess, now)
-		return nil, &publish.APIError{StatusCode: 500, Code: "replace_failed"}
+		return nil, s.internalIOError("创建章节目录", err)
 	}
 	targetExisted := false
 	if _, statErr := os.Stat(target); statErr == nil {
@@ -265,16 +303,21 @@ func (s *Server) commitUpload(uploadID string) (*publish.CommitResponse, error) 
 	}
 
 	// ready 已持久化：清理失败只记录，不推翻已提交状态。
-	if targetExisted {
+	if _, statErr := os.Stat(backup); statErr == nil {
 		if err := os.RemoveAll(backup); err != nil {
 			s.logf("commit 清理备份 %s 失败: %v\n", backup, err)
 		}
+	} else if !os.IsNotExist(statErr) {
+		s.logf("commit 检查备份 %s 失败: %v\n", backup, statErr)
 	}
 	if err := os.Remove(s.sessionPath(uploadID)); err != nil && !os.IsNotExist(err) {
 		s.logf("commit 清理 session %s 失败: %v\n", uploadID, err)
 	}
 	if err := os.RemoveAll(staging); err != nil {
 		s.logf("commit 清理暂存目录 %s 失败: %v\n", staging, err)
+	}
+	if err := os.RemoveAll(staging + ".discard"); err != nil {
+		s.logf("commit 清理废弃目录 %s 失败: %v\n", staging+".discard", err)
 	}
 	if err := s.recomputeBookTotalLocked(sess.Author, sess.Title); err != nil {
 		s.logf("commit 重算 %s/%s 总时长失败: %v\n", sess.Author, sess.Title, err)
