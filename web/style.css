@@ -2,7 +2,7 @@
 :root,[data-theme="shu"]{
   /* 京鼎樓：暖纸底 + 朱红 + 墨字 */
   --bg:#f9f7f3; --bg2:#f3f0e9; --line:#e6e0d5; --fg:#2f3437; --dim:#8b867e;
-  --accent:#a8000f; --hl:#f7eae7; --sub:#f8f5f0; --btn:#efe9e1; --hover:#f1ece4;
+  --accent:#a8000f; --ch-status:#a8000f; --hl:#f7eae7; --sub:#f8f5f0; --btn:#efe9e1; --hover:#f1ece4;
   --body:#41464a; --pagenum:#b7afa3; --shadow:rgba(120,70,45,.10);
   --font-head:"Hiragino Mincho ProN","Songti SC","Noto Serif SC",serif;
   --grain:.035; color-scheme:light;
@@ -10,7 +10,7 @@
 [data-theme="moss"]{
   /* アンジャリ六甲：鼠尾草绿 + 暖灰 + 炭 */
   --bg:#f4f6f3; --bg2:#eaede7; --line:#d7dcd3; --fg:#313632; --dim:#7f867c;
-  --accent:#5b7561; --hl:#e0e9df; --sub:#f2f5f1; --btn:#e6eae2; --hover:#e8ece4;
+  --accent:#5b7561; --ch-status:#3d5a45; --hl:#e0e9df; --sub:#f2f5f1; --btn:#e6eae2; --hover:#e8ece4;
   --body:#454b45; --pagenum:#a8afa4; --shadow:rgba(70,90,70,.11);
   --font-head:"Hiragino Kaku Gothic ProN","PingFang SC",system-ui,sans-serif;
   --grain:.03; color-scheme:light;
@@ -18,7 +18,7 @@
 [data-theme="bottle"]{
   /* キングラムリカー：近黑墨绿 + 极简细线 + 暖白字 */
   --bg:#12171a; --bg2:#1a2124; --line:#2b3337; --fg:#eceee9; --dim:#8c9497;
-  --accent:#e2ded5; --hl:#232b2e; --sub:#0f1416; --btn:#20282b; --hover:#222a2d;
+  --accent:#e2ded5; --ch-status:#e2ded5; --hl:#232b2e; --sub:#0f1416; --btn:#20282b; --hover:#222a2d;
   --body:#c6c9c4; --pagenum:#5f686b; --shadow:rgba(0,0,0,.45);
   --font-head:"Hiragino Mincho ProN","Songti SC","Noto Serif SC",serif;
   --grain:0; color-scheme:dark;
@@ -26,7 +26,7 @@
 [data-theme="indigo"]{
   /* PEGASUS：白底 + 靛蓝 + 一点金 */
   --bg:#fbfbfa; --bg2:#f2f3f4; --line:#e0e1e3; --fg:#2b2d33; --dim:#83868d;
-  --accent:#484774; --hl:#e9e9f1; --sub:#f7f8f8; --btn:#ecedef; --hover:#eef0f2;
+  --accent:#484774; --ch-status:#484774; --hl:#e9e9f1; --sub:#f7f8f8; --btn:#ecedef; --hover:#eef0f2;
   --body:#43464d; --pagenum:#adb0b6; --shadow:rgba(60,60,100,.10);
   --font-head:"Hiragino Kaku Gothic ProN","PingFang SC",system-ui,sans-serif;
   --grain:.02; color-scheme:light;
@@ -82,8 +82,9 @@ body{
 #tree .ch:hover{background:var(--hover); color:var(--fg)}
 #tree .ch.active{background:var(--hl); color:var(--fg); font-weight:600}
 #tree .ch .dur{color:var(--pagenum); font-size:11px; margin-left:6px; font-weight:400}
-#tree .ch.uploading, #tree .ch:disabled{opacity:.55; cursor:not-allowed}
-#tree .ch:disabled:hover{background:none; color:var(--body)}
+#tree .ch.uploading, #tree .ch:disabled{cursor:not-allowed; background:none; color:var(--body)}
+#tree .ch.uploading .dur, #tree .ch:disabled .dur{color:var(--ch-status); font-weight:600; opacity:1}
+#tree .ch.uploading:hover, #tree .ch:disabled:hover{background:none; color:var(--body)}
 
 #stage{display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden}
 #titlebar{padding:13px 30px; border-bottom:1px solid var(--line); display:flex; gap:14px; align-items:center}

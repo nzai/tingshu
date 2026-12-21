@@ -101,6 +101,15 @@ window.addEventListener("unhandledrejection", (e) => {
   if (tree) tree.innerHTML = `<p class="hint">请求失败：${e.reason && e.reason.message ? e.reason.message : e.reason}</p>`;
 });
 
+function renderEmptyLibrary() {
+  $("#reader").innerHTML = `
+    <div class="empty">
+      <img class="logo" src="/icon.svg" alt="tingshu">
+      <h3>选一章开始</h3>
+      <p class="hint">书库还是空的；用客户端上架章节后再来听。</p>
+    </div>`;
+}
+
 async function loadLibrary() {
   const tree = $("#tree");
   try {
@@ -108,12 +117,17 @@ async function loadLibrary() {
     if (!res.ok) {
       const text = (await res.text()).slice(0, 80);
       tree.innerHTML = `<p class="hint">书库接口返回 ${res.status}：${esc(text)}</p>`;
-      return;
+      return null;
     }
     const lib = await res.json();
     if (!lib.authors || !lib.authors.length) {
       tree.innerHTML = `<p class="hint">书库还是空的；用客户端上架章节后再来听。</p>`;
-      return;
+      state.book = null;
+      state.num = 0;
+      state.meta = null;
+      renderBar(null);
+      renderEmptyLibrary();
+      return lib;
     }
     tree.innerHTML = "";
     renderEmpty(lib);
@@ -153,9 +167,24 @@ async function loadLibrary() {
       }
       tree.appendChild(ad);
     }
+    return lib;
   } catch (e) {
     tree.innerHTML = `<p class="hint">扫描失败：${esc(e)}</p>`;
+    return null;
   }
+}
+
+function findChapter(lib, book, num) {
+  if (!lib) return null;
+  for (const a of lib.authors || []) {
+    for (const b of a.books || []) {
+      if (b.id !== book) continue;
+      for (const c of b.chapters || []) {
+        if (c.num === num) return c;
+      }
+    }
+  }
+  return null;
 }
 
 // 没选章节时的欢迎页：用法提示 + 书库统计
@@ -164,37 +193,36 @@ function renderEmpty(lib) {
   let bookCount = 0;
   for (const a of lib.authors || []) bookCount += (a.books || []).length;
   if (!bookCount) {
-    $("#reader").innerHTML = `
-      <div class="empty">
-        <img class="logo" src="/icon.svg" alt="tingshu">
-        <h3>选一章开始</h3>
-        <p class="hint">书库还是空的；用客户端上架章节后再来听。</p>
-      </div>`;
+    renderEmptyLibrary();
     return;
   }
   let books = 0, chapters = 0, ready = 0, seconds = 0;
   for (const a of lib.authors) {
     for (const b of a.books) {
       books++;
-      chapters += b.chapters.length;
       for (const c of b.chapters) {
-        if (c.ready) { ready++; seconds += c.seconds || 0; }
+        if (c.state === "absent" || c.state === "off_shelf") continue;
+        chapters++;
+        if (c.state === "ready" && c.ready) { ready++; seconds += c.seconds || 0; }
       }
     }
   }
   const hours = Math.floor(seconds / 3600), mins = Math.round((seconds % 3600) / 60);
+  const tip = ready
+    ? "点左侧带时长的可听章节开始听。"
+    : "左侧暂时没有可听的章节；上传中的章节完成后会显示时长并可点击。";
   $("#reader").innerHTML = `
     <div class="empty">
       <img class="logo" src="/icon.svg" alt="tingshu">
       <h3>选一章开始</h3>
       <div class="stats">
         <div><b>${books}</b><span>本书</span></div>
-        <div><b>${chapters}</b><span>章</span></div>
+        <div><b>${chapters}</b><span>可见章</span></div>
         <div><b>${ready}</b><span>章可听</span></div>
         <div><b>${hours ? hours + " 小时 " : ""}${mins}</b><span>分钟音频</span></div>
       </div>
       <ul class="tips">
-        <li>点左侧任意一章开始听。</li>
+        <li>${tip}</li>
         <li>正文会跟着声音逐句高亮；右上角「看原文」切到英文原书，书里的图会出现在对应位置。</li>
         <li>进度条可拖动；关掉页面再回来，会从上次停下的地方继续。</li>
         <li>想跳到某一句：鼠标移到那行左边会冒出 ▶，点它就从这句开始播（手机上直接点那句）。</li>
@@ -222,7 +250,7 @@ async function openChapter(book, num, btn, opts = {}) {
   audio.addEventListener("error", () => {
     if (!covered) return;
     covered = false;
-    showCover("这一章暂时没有音频", "可能是音频暂时不可用，或网络中断。点右上角刷新重试");
+    showCover("这一章暂时不能播放", "可能是音频暂时不可用，或网络中断。点右上角刷新重试");
   }, { once: true });
   setTimeout(() => {
     if (!covered) return;
@@ -232,9 +260,28 @@ async function openChapter(book, num, btn, opts = {}) {
   audio.src = `/api/audio?${q}`;
   audio.load();
   const started = opts.autoplay === false ? null : audio.play();
-  try { localStorage.setItem("last", JSON.stringify({ book, num })); } catch (e) {}
+  if (started) started.catch(() => { $("#subtitle").textContent = "这一章暂时不能播放"; });
 
-  const data = await (await fetch(`/api/chapter?${q}`)).json();
+  const res = await fetch(`/api/chapter?${q}`);
+  let data = null;
+  if (res.ok) {
+    try { data = await res.json(); } catch (e) { data = null; }
+  }
+  if (!res.ok || !data) {
+    // 章节可能在上传中/已下架/不存在：不渲染标题栏和播放器，明确提示
+    covered = false;
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+    $("#player").hidden = true;
+    $("#view").hidden = true;
+    $("#chapter-title").textContent = "这一章暂时不能播放";
+    $("#chapter-meta").textContent = "";
+    $("#subtitle").textContent = "";
+    showCover("这一章暂时不能播放", "音频还没准备好，或这一章暂时不可用。点右上角刷新重试");
+    return;
+  }
+  try { localStorage.setItem("last", JSON.stringify({ book, num })); } catch (e) {}
   state.cues = data.cues || [];
   state.paras = data.source || [];
   state.align = data.align || [];
@@ -258,11 +305,6 @@ async function openChapter(book, num, btn, opts = {}) {
   state.resumeAt = Number(localStorage.getItem(`pos:${book}:${num}`) || 0);
   $("#subtitle").textContent = "—";
   updateClock();
-  if (started) {
-    started.catch(() => {
-      $("#subtitle").textContent = "这一章暂时没有音频";
-    });
-  }
 }
 
 // 标题栏的标题/副标题在两处用到（打开章节、从换肤页回来），抽出来免得漂移
@@ -567,11 +609,14 @@ setInterval(savePosition, 5000);
 window.addEventListener("beforeunload", savePosition);
 
 applyVolume();
-loadLibrary().then(() => {
+loadLibrary().then((lib) => {
   // 刷新页面后回到刚才那一章：位置仍然从 localStorage 恢复，只是不自动出声
   let last = null;
   try { last = JSON.parse(localStorage.getItem("last") || "null"); } catch (e) {}
-  if (last && last.book && last.num) {
+  if (!last || !last.book || !last.num) return;
+  const ch = findChapter(lib, last.book, last.num);
+  // 只有仍可播的 ready 章才自动恢复；上传中/已下架/不存在的章不打开
+  if (ch && ch.state === "ready" && ch.ready === true) {
     openChapter(last.book, last.num, null, { autoplay: false });
   }
 });
