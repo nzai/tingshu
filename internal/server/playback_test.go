@@ -136,6 +136,9 @@ func TestPlaybackRejectsUploadingAndOffShelf(t *testing.T) {
 	rec = httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, withAuthCookie(s, auth, httptest.NewRequest(http.MethodGet, "/api/audio?book="+url.QueryEscape("作者/书")+"&n=1", nil)))
 	decodeErrBody(rec, 409, publish.CodeChapterOffShelf)
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, withAuthCookie(s, auth, httptest.NewRequest(http.MethodGet, "/api/fig?book="+url.QueryEscape("作者/书")+"&n=1&f=fig-p1-1.png", nil)))
+	decodeErrBody(rec, 409, publish.CodeChapterOffShelf)
 
 	// 不存在的目录但状态 uploading：仍应 409 而非 404
 	store.Save(s.statePath("作者", "新书", 1), chapterState{Num: 1, State: publish.StateUploading, Prev: publish.StateAbsent, UploadID: "un"})
@@ -156,6 +159,47 @@ func TestPlaybackRejectsUploadingAndOffShelf(t *testing.T) {
 	s.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusPartialContent {
 		t.Fatalf("恢复 ready 后 audio Range = %d", rec.Code)
+	}
+}
+
+func TestPlaybackRejectsAbsentWithLeftoverDir(t *testing.T) {
+	s, auth, bookDir := testServer(t)
+	ch1 := filepath.Join(bookDir, "chapters", "01")
+	writeTestFile(t, filepath.Join(ch1, "audio.mp3"), []byte("OLD-AUDIO"))
+	writeTestFile(t, filepath.Join(ch1, "fig-p1-1.png"), []byte("PNG"))
+	store.Save(s.statePath("作者", "书", 1), chapterState{Num: 1, State: publish.StateAbsent})
+
+	for _, p := range []string{
+		"/api/chapter?book=" + url.QueryEscape("作者/书") + "&n=1",
+		"/api/audio?book=" + url.QueryEscape("作者/书") + "&n=1",
+		"/api/fig?book=" + url.QueryEscape("作者/书") + "&n=1&f=fig-p1-1.png",
+	} {
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, withAuthCookie(s, auth, httptest.NewRequest(http.MethodGet, p, nil)))
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "没有这一章") {
+			t.Fatalf("%s = %d %s, want 404 没有这一章", p, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestLibraryOmitsBooksWithoutVisibleChapters(t *testing.T) {
+	s, auth, _ := testServer(t)
+	store.Save(s.statePath("作者", "书", 1), chapterState{Num: 1, State: publish.StateOffShelf, Hash: "h1"})
+
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, withAuthCookie(s, auth, httptest.NewRequest(http.MethodGet, "/api/library", nil)))
+	if rec.Code != 200 {
+		t.Fatalf("library = %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"authors":null`) {
+		t.Fatalf("空书库 authors 不应为 null: %s", rec.Body.String())
+	}
+	var reply libraryReply
+	if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if len(reply.Authors) != 0 {
+		t.Fatalf("所有章都被过滤的书不应出现在书库列表: %+v", reply.Authors)
 	}
 }
 
@@ -203,5 +247,8 @@ func TestServeMinimalConfigBoots(t *testing.T) {
 	s.Handler().ServeHTTP(rec, withAuthCookie(s, auth, httptest.NewRequest(http.MethodGet, "/api/library", nil)))
 	if rec.Code != 200 {
 		t.Fatalf("minimal serve /api/library = %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"authors":[]`) {
+		t.Fatalf("空书库应返回 {\"authors\":[]}: %s", rec.Body.String())
 	}
 }

@@ -67,6 +67,18 @@ func (s *Server) handleLibrary(w http.ResponseWriter, _ *http.Request) {
 	if lib == nil {
 		lib = &library.Library{}
 	}
+	// 顶部的 expireUploads 已完成超时清理；循环内只按当前磁盘状态判断，
+	// 不再对每章重复扫描 uploads 目录。
+	effective := func(author, title string, num int) string {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.effectiveStateLocked(author, title, num)
+	}
+	readState := func(author, title string, num int) (chapterState, bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.readStateLocked(author, title, num)
+	}
 
 	type authorAccum struct {
 		name  string
@@ -99,7 +111,7 @@ func (s *Server) handleLibrary(w http.ResponseWriter, _ *http.Request) {
 				}
 				state := publish.StateReady
 				if splitOK {
-					state = s.effectiveState(dirAuthor, dirTitle, num)
+					state = effective(dirAuthor, dirTitle, num)
 				}
 				switch state {
 				case publish.StateUploading:
@@ -166,12 +178,11 @@ func (s *Server) handleLibrary(w http.ResponseWriter, _ *http.Request) {
 				if seen[key] {
 					continue
 				}
-				if s.effectiveState(authorName, titleName, num) != publish.StateUploading {
+				if effective(authorName, titleName, num) != publish.StateUploading {
 					continue
 				}
 				title := fmt.Sprintf("第 %d 章", num)
-				var st chapterState
-				if store.Load(s.statePath(authorName, titleName, num), &st) && validSegment(st.UploadID) {
+				if st, ok := readState(authorName, titleName, num); ok && validSegment(st.UploadID) {
 					var meta library.ChapterMeta
 					if store.Load(filepath.Join(s.stagingDir(st.UploadID), "meta.json"), &meta) && meta.Title != "" {
 						title = meta.Title
@@ -191,7 +202,7 @@ func (s *Server) handleLibrary(w http.ResponseWriter, _ *http.Request) {
 		}
 	}
 
-	reply := libraryReply{}
+	reply := libraryReply{Authors: []authorReply{}}
 	names := make([]string, 0, len(authors))
 	for name := range authors {
 		names = append(names, name)
@@ -202,6 +213,9 @@ func (s *Server) handleLibrary(w http.ResponseWriter, _ *http.Request) {
 		ar := authorReply{Name: acc.name}
 		books := make([]bookReply, 0, len(acc.books))
 		for _, br := range acc.books {
+			if len(br.Chapters) == 0 {
+				continue
+			}
 			sort.Slice(br.Chapters, func(i, j int) bool { return br.Chapters[i].Num < br.Chapters[j].Num })
 			books = append(books, *br)
 		}
@@ -240,6 +254,11 @@ func (s *Server) chapterForPlay(w http.ResponseWriter, r *http.Request) (string,
 		return "", false
 	case publish.StateOffShelf:
 		writeErr(w, http.StatusConflict, publish.CodeChapterOffShelf)
+		return "", false
+	case publish.StateReady:
+	default:
+		// absent（含 tombstone）或未知状态：不提供旧版本内容
+		writeErr(w, http.StatusNotFound, "没有这一章")
 		return "", false
 	}
 	bookDir, ok := s.resolveBook(book)
