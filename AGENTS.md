@@ -20,6 +20,13 @@ gofmt -w cmd internal web
 - `config.yaml` 不入库（`.gitignore` 已忽略），复制 `config.example.yaml` 改。**改了配置字段时同步 `config.example.yaml` 和 README。**
 - `data/` 是用户内容（书库、音频、任务、密钥），不入库，不要主动删除。
 
+## 临时文件与目录
+
+1. 在工作目录根目录下新建 `tmp` 子目录，所有临时代码、临时文件都放在该目录下，不允许放到系统临时文件夹。
+2. 任何可能要在工作目录外新建目录或者在外运行测试代码的请求，都要考虑是否能在工作目录内新建一个子目录（尤其是 `tmp` 目录下）来执行。
+
+能放在工作目录内完成的操作，不要申请工作目录外的权限。
+
 ## 代码地图
 
 - `cmd/tingshu` — cobra CLI：serve / add / rebuild / verify / align-asr / toc。`newDeps` 是唯一装配 Deps 的地方，三个命令共用。
