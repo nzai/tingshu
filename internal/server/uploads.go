@@ -23,6 +23,63 @@ func (s *Server) stagingRoot() string {
 	return filepath.Join(s.cfg.DataDir, "staging")
 }
 
+// writeStableStateLocked 把章写成稳定状态：absent 写显式 tombstone，其余写状态记录。
+// 调用方须持有 s.mu。
+func (s *Server) writeStableStateLocked(author, title string, num int, state, hash string, now time.Time) error {
+	if state == publish.StateAbsent {
+		return s.writeAbsentStateLocked(author, title, num, now)
+	}
+	return s.saveStateLocked(author, title, num, chapterState{
+		Num: num, State: state, Hash: hash, UpdatedAt: now,
+	})
+}
+
+// stableStateFromRecord 取一条状态记录的稳定状态与哈希：
+// uploading 按 normalizePrev 回退；ready/off_shelf 取自身；其余按 absent。
+func stableStateFromRecord(st chapterState) (string, string) {
+	switch st.State {
+	case publish.StateUploading:
+		return normalizePrev(st.Prev, st.PrevHash)
+	case publish.StateReady, publish.StateOffShelf:
+		return st.State, st.Hash
+	default:
+		return publish.StateAbsent, ""
+	}
+}
+
+// quarantineStateFileLocked 把非规范/无法解析的状态文件移到同目录 .invalid/<原文件名>。
+func (s *Server) quarantineStateFileLocked(path string) error {
+	invalidDir := filepath.Join(filepath.Dir(path), ".invalid")
+	if err := os.MkdirAll(invalidDir, 0o755); err != nil {
+		return err
+	}
+	return os.Rename(path, filepath.Join(invalidDir, filepath.Base(path)))
+}
+
+// migrateNoncanonicalStateLocked 按规范文件名优先规则迁移一条可解析的非规范状态文件：
+// 规范 statePath 已存在则不动规范记录，只隔离原文件；不存在则按 num 写入稳定状态，
+// 写成功后才隔离原文件，写失败保留原文件待下次启动重试。返回是否写入了规范状态。
+// 调用方须持有 s.mu。
+func (s *Server) migrateNoncanonicalStateLocked(author, title, path string, num int, st chapterState, now time.Time) (bool, []error) {
+	var errs []error
+	canonPath := s.statePath(author, title, num)
+	if _, statErr := os.Stat(canonPath); statErr == nil || !os.IsNotExist(statErr) {
+		if qErr := s.quarantineStateFileLocked(path); qErr != nil {
+			errs = append(errs, fmt.Errorf("隔离非规范状态 %s 失败: %w", path, qErr))
+		}
+		return false, errs
+	}
+	state, hash := stableStateFromRecord(st)
+	if wErr := s.writeStableStateLocked(author, title, num, state, hash, now); wErr != nil {
+		errs = append(errs, fmt.Errorf("迁移非规范状态 %s -> %s 失败: %w", path, canonPath, wErr))
+		return false, errs
+	}
+	if qErr := s.quarantineStateFileLocked(path); qErr != nil {
+		errs = append(errs, fmt.Errorf("隔离非规范状态 %s 失败: %w", path, qErr))
+	}
+	return true, errs
+}
+
 // expireUploads 按无活动 10 分钟、总时限 60 分钟清理超时会话并回退状态。
 func (s *Server) expireUploads() error {
 	s.mu.Lock()
@@ -271,11 +328,6 @@ func (s *Server) rollbackOrphanUploadLocked(uploadID string, now time.Time) {
 				if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") {
 					continue
 				}
-				num, err := chapterNumFromStateFile(f.Name())
-				if err != nil || f.Name() != fmt.Sprintf("%02d.json", num) {
-					s.logf("跳过非规范状态文件 %s/%s/%s\n", author, title, f.Name())
-					continue
-				}
 				path := filepath.Join(stateRoot, author, title, f.Name())
 				var st chapterState
 				if err := store.LoadErr(path, &st); err != nil {
@@ -285,20 +337,31 @@ func (s *Server) rollbackOrphanUploadLocked(uploadID string, now time.Time) {
 				if st.State != publish.StateUploading || st.UploadID != uploadID {
 					continue
 				}
-				prev, prevHash := normalizePrev(st.Prev, st.PrevHash)
-				var rbErr error
-				if prev == publish.StateAbsent {
-					rbErr = s.writeAbsentStateLocked(author, title, num, now)
-				} else {
-					rbErr = s.saveStateLocked(author, title, num, chapterState{
-						Num: num, State: prev, Hash: prevHash, UpdatedAt: now,
-					})
-				}
-				if rbErr != nil {
-					s.logf("回退损坏会话对应状态 %s 失败: %v\n", path, rbErr)
+				num, nameErr := chapterNumFromStateFile(f.Name())
+				if nameErr != nil {
+					s.logf("损坏会话 %s 对应的状态文件名 %s 无法解析章号，隔离: %v\n", uploadID, path, nameErr)
+					if qErr := s.quarantineStateFileLocked(path); qErr != nil {
+						s.logf("隔离非规范状态 %s 失败: %v\n", path, qErr)
+					}
 					continue
 				}
-				affected[bookKey{author, title}] = true
+				if f.Name() == fmt.Sprintf("%02d.json", num) {
+					prev, prevHash := normalizePrev(st.Prev, st.PrevHash)
+					if rbErr := s.writeStableStateLocked(author, title, num, prev, prevHash, now); rbErr != nil {
+						s.logf("回退损坏会话对应状态 %s 失败: %v\n", path, rbErr)
+						continue
+					}
+					affected[bookKey{author, title}] = true
+					continue
+				}
+				// 非规范状态文件：按规范优先规则迁移/隔离，不覆盖已有规范记录。
+				changed, mErrs := s.migrateNoncanonicalStateLocked(author, title, path, num, st, now)
+				for _, e := range mErrs {
+					s.logf("迁移损坏会话 %s 的非规范状态失败: %v\n", uploadID, e)
+				}
+				if changed {
+					affected[bookKey{author, title}] = true
+				}
 			}
 		}
 	}
@@ -537,8 +600,10 @@ func chapterNumFromStateFile(name string) (int, error) {
 
 // recoverUploading 在 serve 启动时清理残留上传会话与暂存文件，并把残留的
 // uploading 状态回退到上一个稳定状态后重算书总时长。
-// 位置以状态文件名解析出的章号为准，只认规范 %02d.json：非规范但可解析的记录先按
-// 章号回退写入规范文件再隔离原文件，无法解析章号的只隔离。
+// 位置以状态文件名解析出的章号为准，只认规范 %02d.json：非规范但可解析的记录在
+// 规范文件不存在时先写回稳定状态（absent 写 tombstone），写成功后再隔离到 .invalid/；
+// 规范文件已存在则不动规范记录、只隔离原文件；写规范失败保留原文件待下次重试。
+// 无法解析章号的只隔离到 .invalid/。
 // 上一稳定状态只接受 ready/off_shelf/absent；非法值按 absent 处理并记录错误。
 func (s *Server) recoverUploading() error {
 	s.mu.Lock()
@@ -600,11 +665,47 @@ func (s *Server) recoverUploading() error {
 					continue
 				}
 				path := filepath.Join(stateRoot, author, title, f.Name())
+				num, nameErr := chapterNumFromStateFile(f.Name())
+				nameOK := nameErr == nil
+				canonical := nameOK && f.Name() == fmt.Sprintf("%02d.json", num)
+
 				var st chapterState
-				if err := store.LoadErr(path, &st); err != nil {
-					errs = append(errs, fmt.Errorf("读状态 %s: %w", path, err))
+				if loadErr := store.LoadErr(path, &st); loadErr != nil {
+					if nameOK && !canonical {
+						errs = append(errs, fmt.Errorf("读非规范状态 %s 失败: %w，已隔离", path, loadErr))
+						if qErr := s.quarantineStateFileLocked(path); qErr != nil {
+							errs = append(errs, fmt.Errorf("隔离非规范状态 %s 失败: %w", path, qErr))
+						}
+					} else {
+						errs = append(errs, fmt.Errorf("读状态 %s: %w", path, loadErr))
+					}
 					continue
 				}
+
+				if !nameOK {
+					// 文件名无法解析章号：不触碰章节状态，只隔离并记录
+					errs = append(errs, fmt.Errorf("状态文件名 %s 无法解析章号: %v，已隔离", path, nameErr))
+					if qErr := s.quarantineStateFileLocked(path); qErr != nil {
+						errs = append(errs, fmt.Errorf("隔离非规范状态 %s 失败: %w", path, qErr))
+					}
+					continue
+				}
+
+				if !canonical {
+					errs = append(errs, fmt.Errorf("状态 %s 文件名非规范，应为 %q", path, fmt.Sprintf("%02d.json", num)))
+					if st.State == publish.StateUploading && st.Prev != "" && st.Prev != publish.StateReady &&
+						st.Prev != publish.StateOffShelf && st.Prev != publish.StateAbsent {
+						errs = append(errs, fmt.Errorf("状态 %s 的 prev %q 非法，按 absent 处理", path, st.Prev))
+					}
+					changed, mErrs := s.migrateNoncanonicalStateLocked(author, title, path, num, st, now)
+					errs = append(errs, mErrs...)
+					if changed {
+						affected[bookKey{author, title}] = true
+					}
+					continue
+				}
+
+				// 规范状态文件：只处理残留 uploading
 				if st.State != publish.StateUploading {
 					continue
 				}
@@ -613,41 +714,11 @@ func (s *Server) recoverUploading() error {
 					errs = append(errs, fmt.Errorf("状态 %s 的 prev %q 非法，按 absent 处理", path, st.Prev))
 				}
 				prev, prevHash := normalizePrev(st.Prev, st.PrevHash)
-				// 回退位置以状态文件名解析出的章号为准，不用文件内 st.Num；
-				// 规范文件名是 %02d.json，非规范名先按解析出的章号回退到规范文件，再隔离原文件。
-				num, nameErr := chapterNumFromStateFile(f.Name())
-				if nameErr != nil {
-					errs = append(errs, fmt.Errorf("状态文件名 %s 无法解析章号: %v，已隔离", path, nameErr))
-					if err := os.Rename(path, path+".invalid"); err != nil {
-						errs = append(errs, fmt.Errorf("隔离非规范状态 %s 失败: %v", path, err))
-					}
+				if err := s.writeStableStateLocked(author, title, num, prev, prevHash, now); err != nil {
+					errs = append(errs, err)
 					continue
 				}
-				canonical := f.Name() == fmt.Sprintf("%02d.json", num)
-				if !canonical {
-					errs = append(errs, fmt.Errorf("状态 %s 文件名非规范，应为 %q，已按章号 %d 回退并隔离原文件",
-						path, fmt.Sprintf("%02d.json", num), num))
-				}
 				affected[bookKey{author, title}] = true
-				if prev == publish.StateAbsent {
-					if err := s.writeAbsentStateLocked(author, title, num, now); err != nil {
-						errs = append(errs, err)
-					}
-				} else {
-					if err := s.saveStateLocked(author, title, num, chapterState{
-						Num:       num,
-						State:     prev,
-						Hash:      prevHash,
-						UpdatedAt: now,
-					}); err != nil {
-						errs = append(errs, err)
-					}
-				}
-				if !canonical {
-					if err := os.Rename(path, path+".invalid"); err != nil {
-						errs = append(errs, fmt.Errorf("隔离非规范状态 %s 失败: %v", path, err))
-					}
-				}
 			}
 		}
 	}

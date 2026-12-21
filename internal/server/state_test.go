@@ -100,8 +100,14 @@ func TestBeginAbortRollsBack(t *testing.T) {
 				t.Fatalf("abort 后 state = %q, want %q", got, tc.prev)
 			}
 			if tc.prev == publish.StateAbsent {
-				if _, err := os.Stat(s.statePath(tc.author, tc.title, 1)); !os.IsNotExist(err) {
-					t.Fatalf("absent 不应留下状态文件: %v", err)
+				st, ok := s.readStateLocked(tc.author, tc.title, 1)
+				if !ok || st.State != publish.StateAbsent {
+					t.Fatalf("absent 应写 tombstone 状态文件: %+v ok=%v", st, ok)
+				}
+				// 即使章节目录意外存在，显式 tombstone 也不得回落 legacy ready
+				writeTestFile(t, filepath.Join(s.cfg.DataDir, "library", tc.author, tc.title, "chapters", "01", "audio.mp3"), []byte("ORPHAN"))
+				if got := s.effectiveState(tc.author, tc.title, 1); got != publish.StateAbsent {
+					t.Fatalf("absent tombstone 不得回落 legacy ready: %q", got)
 				}
 			} else {
 				st, ok := s.readStateLocked(tc.author, tc.title, 1)
@@ -314,8 +320,12 @@ func TestRecoverUploadingOnStartup(t *testing.T) {
 	if stB.Num != 1 || stB.Prev != "" || stB.PrevHash != "" || stB.UploadID != "" {
 		t.Fatalf("B 回退应清空 prev/prev_hash/upload_id: %+v", stB)
 	}
-	if _, err := os.Stat(s.statePath("作者", "书C", 1)); !os.IsNotExist(err) {
-		t.Fatalf("C 应回到 absent 并删状态文件: %v", err)
+	stC, ok := s.readStateLocked("作者", "书C", 1)
+	if !ok || stC.State != publish.StateAbsent {
+		t.Fatalf("C 应写回 absent tombstone 状态: %+v ok=%v", stC, ok)
+	}
+	if got := s.effectiveState("作者", "书C", 1); got != publish.StateAbsent {
+		t.Fatalf("C absent tombstone 不得回落 legacy ready: %q", got)
 	}
 	if _, err := os.Stat(filepath.Join(dataDir, "library", "作者", "书C", "book.json")); !os.IsNotExist(err) {
 		t.Fatalf("absent 的 C 不应创建 book.json: %v", err)
@@ -552,8 +562,9 @@ func TestRecoverInvalidPrevTreatedAsAbsent(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
-	if _, err := os.Stat(statePath); !os.IsNotExist(err) {
-		t.Fatalf("非法 Prev 应按 absent 删除状态文件: %v", err)
+	st, ok := s.readStateLocked("作者", "书D", 1)
+	if !ok || st.State != publish.StateAbsent {
+		t.Fatalf("非法 Prev 应按 absent 写 tombstone: %+v ok=%v", st, ok)
 	}
 	if _, err := os.Stat(filepath.Join(dataDir, "library", "作者", "书D", "book.json")); !os.IsNotExist(err) {
 		t.Fatalf("不存在的书不应创建 book.json: %v", err)
@@ -777,11 +788,15 @@ func TestRollbackNormalizesInvalidPrev(t *testing.T) {
 	if gotState != publish.StateAbsent {
 		t.Fatalf("abort 返回 state = %q, want absent", gotState)
 	}
-	if _, err := os.Stat(s.statePath("新作者", "新书", 1)); !os.IsNotExist(err) {
-		t.Fatalf("非法 Prev 不应写回状态文件: %v", err)
+	st, ok = s.readStateLocked("新作者", "新书", 1)
+	if !ok || st.State != publish.StateAbsent {
+		t.Fatalf("非法 Prev 应按 absent 写 tombstone: %+v ok=%v", st, ok)
 	}
 	if got := s.effectiveState("新作者", "新书", 1); got != publish.StateAbsent {
 		t.Fatalf("effectiveState = %q, want absent", got)
+	}
+	if _, err := os.Stat(filepath.Join(s.cfg.DataDir, "library", "新作者", "新书", "book.json")); !os.IsNotExist(err) {
+		t.Fatalf("只剩 absent tombstone 的书不应创建 book.json: %v", err)
 	}
 }
 
@@ -874,8 +889,8 @@ func TestRecoverQuarantinesNonCanonicalStateName(t *testing.T) {
 	if _, err := os.Stat(badPath); !os.IsNotExist(err) {
 		t.Fatalf("非规范 uploading 状态文件应被隔离: %v", err)
 	}
-	if _, err := os.Stat(badPath + ".invalid"); err != nil {
-		t.Fatalf("原非规范文件应隔离为 .invalid: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, ".invalid", "1.json")); err != nil {
+		t.Fatalf("原非规范文件应隔离到 .invalid/1.json: %v", err)
 	}
 	// 可解析的非规范记录先按其章号与 Prev 回退写入规范 01.json
 	st, ok := s.readStateLocked("作者", "书E", 1)
@@ -955,6 +970,40 @@ func TestBeginAbortCorruptOrUnknownStateWritesTombstone(t *testing.T) {
 }
 
 func TestRecoverNonCanonicalPrevWithChapterDir(t *testing.T) {
+	t.Run("prev ready recomputes total", func(t *testing.T) {
+		dataDir := t.TempDir()
+		chDir := filepath.Join(dataDir, "library", "作者", "书R", "chapters", "01")
+		writeTestFile(t, filepath.Join(chDir, "meta.json"), []byte(`{"num":1,"duration_seconds":30}`))
+		badPath := filepath.Join(dataDir, "state", "作者", "书R", "1.json")
+		if err := store.Save(badPath, chapterState{
+			Num: 1, State: publish.StateUploading, Prev: publish.StateReady, PrevHash: "hR", UploadID: "uR",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		auth, err := NewAuthenticator("tok", dataDir, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+		if got := s.effectiveState("作者", "书R", 1); got != publish.StateReady {
+			t.Fatalf("应按 ready，得到 %q", got)
+		}
+		st, ok := s.readStateLocked("作者", "书R", 1)
+		if !ok || st.State != publish.StateReady || st.Hash != "hR" || st.Num != 1 ||
+			st.Prev != "" || st.PrevHash != "" || st.UploadID != "" {
+			t.Fatalf("规范状态 = %+v ok=%v", st, ok)
+		}
+		if _, err := os.Stat(badPath); !os.IsNotExist(err) {
+			t.Fatalf("原非规范文件应被隔离: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dataDir, "state", "作者", "书R", ".invalid", "1.json")); err != nil {
+			t.Fatalf("原非规范文件应移入 .invalid/1.json: %v", err)
+		}
+		var b library.BookJSON
+		if !store.Load(filepath.Join(dataDir, "library", "作者", "书R", "book.json"), &b) || b.TotalSeconds != 30 {
+			t.Fatalf("ready 章总时长应重算为 30: %+v", b)
+		}
+	})
 	t.Run("prev off_shelf", func(t *testing.T) {
 		dataDir := t.TempDir()
 		chDir := filepath.Join(dataDir, "library", "作者", "书F", "chapters", "01")
@@ -975,6 +1024,9 @@ func TestRecoverNonCanonicalPrevWithChapterDir(t *testing.T) {
 		}
 		if _, err := os.Stat(badPath); !os.IsNotExist(err) {
 			t.Fatalf("原非规范文件应被隔离: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dataDir, "state", "作者", "书F", ".invalid", "1.json")); err != nil {
+			t.Fatalf("原非规范文件应移入 .invalid/1.json: %v", err)
 		}
 		st, ok := s.readStateLocked("作者", "书F", 1)
 		if !ok || st.State != publish.StateOffShelf || st.Hash != "hF" || st.Num != 1 ||
@@ -1008,6 +1060,9 @@ func TestRecoverNonCanonicalPrevWithChapterDir(t *testing.T) {
 		if !ok || st.State != publish.StateAbsent {
 			t.Fatalf("应写规范 absent tombstone: %+v ok=%v", st, ok)
 		}
+		if _, err := os.Stat(filepath.Join(dataDir, "state", "作者", "书G", ".invalid", "001.json")); err != nil {
+			t.Fatalf("原非规范文件应移入 .invalid/001.json: %v", err)
+		}
 	})
 }
 
@@ -1031,8 +1086,8 @@ func TestRecoverUnparseableStateNameOnlyQuarantined(t *testing.T) {
 	if _, err := os.Stat(badPath); !os.IsNotExist(err) {
 		t.Fatalf("无法解析的文件名应被隔离: %v", err)
 	}
-	if _, err := os.Stat(badPath + ".invalid"); err != nil {
-		t.Fatalf("应隔离为 .invalid: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, ".invalid", "abc.json")); err != nil {
+		t.Fatalf("应隔离到 .invalid/abc.json: %v", err)
 	}
 	if entries, err := os.ReadDir(dir); err != nil {
 		t.Fatal(err)
@@ -1122,4 +1177,176 @@ func TestRollbackOnlyWhenStateUploading(t *testing.T) {
 	if !ok || st.State != publish.StateReady || st.Hash != "oldhash" {
 		t.Fatalf("非 uploading 状态不应被回退: %+v ok=%v", st, ok)
 	}
+}
+
+func TestRecoverNonCanonicalDoesNotOverwriteCanonical(t *testing.T) {
+	dataDir := t.TempDir()
+	dir := filepath.Join(dataDir, "state", "作者", "书I")
+	chDir := filepath.Join(dataDir, "library", "作者", "书I", "chapters", "01")
+	writeTestFile(t, filepath.Join(chDir, "meta.json"), []byte(`{"num":1,"duration_seconds":30}`))
+	updated := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	canonical := filepath.Join(dir, "01.json")
+	if err := store.Save(canonical, chapterState{
+		Num: 1, State: publish.StateOffShelf, Hash: "hcanon", UpdatedAt: updated,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	badPath := filepath.Join(dir, "1.json")
+	if err := store.Save(badPath, chapterState{
+		Num: 1, State: publish.StateUploading, Prev: publish.StateReady, PrevHash: "hbad", UploadID: "u",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	auth, err := NewAuthenticator("tok", dataDir, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+	if s.recoverErr == nil {
+		t.Fatal("非规范状态文件应记录错误")
+	}
+	st, ok := s.readStateLocked("作者", "书I", 1)
+	if !ok || st.State != publish.StateOffShelf || st.Hash != "hcanon" || !st.UpdatedAt.Equal(updated) {
+		t.Fatalf("规范状态应原样保留（不被非规范覆盖）: %+v ok=%v", st, ok)
+	}
+	if got := s.effectiveState("作者", "书I", 1); got != publish.StateOffShelf {
+		t.Fatalf("effectiveState = %q, want off_shelf", got)
+	}
+	if _, err := os.Stat(badPath); !os.IsNotExist(err) {
+		t.Fatalf("非规范原文件应被隔离: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".invalid", "1.json")); err != nil {
+		t.Fatalf("非规范原文件应移入 .invalid/1.json: %v", err)
+	}
+}
+
+func TestRecoverNonCanonicalWriteFailureKeepsOriginal(t *testing.T) {
+	dataDir := t.TempDir()
+	dir := filepath.Join(dataDir, "state", "作者", "书J")
+	badPath := filepath.Join(dir, "1.json")
+	if err := store.Save(badPath, chapterState{
+		Num: 1, State: publish.StateUploading, Prev: publish.StateReady, PrevHash: "h", UploadID: "u",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 让规范 01.json 的写入失败：store.Save 先写 01.json.tmp，这里把它做成目录。
+	if err := os.MkdirAll(filepath.Join(dir, "01.json.tmp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	auth, err := NewAuthenticator("tok", dataDir, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+	if s.recoverErr == nil {
+		t.Fatal("规范写入失败应记录错误")
+	}
+	if _, err := os.Stat(badPath); err != nil {
+		t.Fatalf("规范写入失败时非规范原文件应保留: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".invalid", "1.json")); !os.IsNotExist(err) {
+		t.Fatalf("规范写入失败时不应隔离原文件: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "01.json")); !os.IsNotExist(err) {
+		t.Fatalf("规范文件不应存在: %v", err)
+	}
+}
+
+func TestRecoverNonUploadingNonCanonicalMigrates(t *testing.T) {
+	dataDir := t.TempDir()
+	dir := filepath.Join(dataDir, "state", "作者", "书K")
+	chDir := filepath.Join(dataDir, "library", "作者", "书K", "chapters", "01")
+	writeTestFile(t, filepath.Join(chDir, "meta.json"), []byte(`{"num":1,"duration_seconds":20}`))
+	badPath := filepath.Join(dir, "1.json")
+	if err := store.Save(badPath, chapterState{
+		Num: 1, State: publish.StateOffShelf, Hash: "hk",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	auth, err := NewAuthenticator("tok", dataDir, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(&config.Config{DataDir: dataDir}, auth, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, pipeline.Deps{})
+	if s.recoverErr == nil {
+		t.Fatal("非规范状态文件应记录错误")
+	}
+	st, ok := s.readStateLocked("作者", "书K", 1)
+	if !ok || st.State != publish.StateOffShelf || st.Hash != "hk" || st.Num != 1 {
+		t.Fatalf("非 uploading 非规范状态应写回规范 off_shelf: %+v ok=%v", st, ok)
+	}
+	if got := s.effectiveState("作者", "书K", 1); got != publish.StateOffShelf {
+		t.Fatalf("effectiveState = %q, want off_shelf（不能回落 legacy ready）", got)
+	}
+	if _, err := os.Stat(badPath); !os.IsNotExist(err) {
+		t.Fatalf("非规范原文件应被隔离: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".invalid", "1.json")); err != nil {
+		t.Fatalf("非规范原文件应移入 .invalid/1.json: %v", err)
+	}
+	var b library.BookJSON
+	if !store.Load(filepath.Join(dataDir, "library", "作者", "书K", "book.json"), &b) || b.TotalSeconds != 0 {
+		t.Fatalf("off_shelf 不计入总时长且应重算 book.json: %+v", b)
+	}
+}
+
+func TestOrphanRollbackNonCanonicalState(t *testing.T) {
+	base := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	t.Run("canonical absent migrates then quarantines", func(t *testing.T) {
+		s, _, _ := testServer(t)
+		s.now = func() time.Time { return base }
+		dir := filepath.Join(s.cfg.DataDir, "state", "作者", "书")
+		badPath := filepath.Join(dir, "1.json")
+		if err := store.Save(badPath, chapterState{
+			Num: 1, State: publish.StateUploading, Prev: publish.StateOffShelf, PrevHash: "h1", UploadID: "orphan1",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(s.cfg.DataDir, "uploads", "orphan1.json"), []byte("{broken"))
+		writeTestFile(t, filepath.Join(s.cfg.DataDir, "staging", "orphan1", "audio.mp3"), []byte("partial"))
+		if got := s.effectiveState("作者", "书", 1); got != publish.StateOffShelf {
+			t.Fatalf("孤儿回退应写规范 off_shelf，得到 %q", got)
+		}
+		st, ok := s.readStateLocked("作者", "书", 1)
+		if !ok || st.State != publish.StateOffShelf || st.Hash != "h1" || st.Num != 1 ||
+			st.Prev != "" || st.PrevHash != "" || st.UploadID != "" {
+			t.Fatalf("规范状态 = %+v ok=%v", st, ok)
+		}
+		if _, err := os.Stat(badPath); !os.IsNotExist(err) {
+			t.Fatalf("非规范原文件应被隔离: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".invalid", "1.json")); err != nil {
+			t.Fatalf("非规范原文件应移入 .invalid/1.json: %v", err)
+		}
+		if _, err := os.Stat(s.stagingDir("orphan1")); !os.IsNotExist(err) {
+			t.Fatalf("损坏会话暂存应删除: %v", err)
+		}
+	})
+	t.Run("canonical wins over noncanonical", func(t *testing.T) {
+		s, _, _ := testServer(t)
+		s.now = func() time.Time { return base }
+		dir := filepath.Join(s.cfg.DataDir, "state", "作者", "书")
+		if err := store.Save(s.statePath("作者", "书", 1), chapterState{
+			Num: 1, State: publish.StateOffShelf, Hash: "hcanon",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		badPath := filepath.Join(dir, "1.json")
+		if err := store.Save(badPath, chapterState{
+			Num: 1, State: publish.StateUploading, Prev: publish.StateReady, PrevHash: "hbad", UploadID: "orphan2",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(s.cfg.DataDir, "uploads", "orphan2.json"), []byte("{broken"))
+		if got := s.effectiveState("作者", "书", 1); got != publish.StateOffShelf {
+			t.Fatalf("规范优先，effectiveState = %q, want off_shelf", got)
+		}
+		st, ok := s.readStateLocked("作者", "书", 1)
+		if !ok || st.State != publish.StateOffShelf || st.Hash != "hcanon" {
+			t.Fatalf("规范状态应保留: %+v ok=%v", st, ok)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".invalid", "1.json")); err != nil {
+			t.Fatalf("非规范原文件应移入 .invalid/1.json: %v", err)
+		}
+	})
 }

@@ -128,7 +128,9 @@ func (s *Server) saveStateLocked(author, title string, num int, st chapterState)
 	return store.Save(s.statePath(author, title, num), st)
 }
 
-// clearStateLocked 删除章节状态文件（不存在不算错）。调用方须持有 s.mu。
+// clearStateLocked 物理删除章节状态文件（不存在不算错）。只用于整本清理/测试清场，
+// 不得用于回退到 absent（回退 absent 一律用 writeAbsentStateLocked 写 tombstone）。
+// 调用方须持有 s.mu。
 func (s *Server) clearStateLocked(author, title string, num int) error {
 	if err := os.Remove(s.statePath(author, title, num)); err != nil && !os.IsNotExist(err) {
 		return err
@@ -136,16 +138,12 @@ func (s *Server) clearStateLocked(author, title string, num int) error {
 	return nil
 }
 
-// writeAbsentStateLocked 把章回退到 absent：若章节目录仍存在（旧版本文件还在），
-// 写显式 {"state":"absent"} tombstone 遮蔽 legacy ready 回落；否则删除状态文件。
-// 调用方须持有 s.mu。
+// writeAbsentStateLocked 把章回退到 absent：写显式 {"state":"absent"} tombstone
+// 遮蔽 legacy ready 回落，不得只删除状态文件。调用方须持有 s.mu。
 func (s *Server) writeAbsentStateLocked(author, title string, num int, now time.Time) error {
-	if fi, err := os.Stat(s.libraryChapterDir(author, title, num)); err == nil && fi.IsDir() {
-		return s.saveStateLocked(author, title, num, chapterState{
-			Num: num, State: publish.StateAbsent, UpdatedAt: now,
-		})
-	}
-	return s.clearStateLocked(author, title, num)
+	return s.saveStateLocked(author, title, num, chapterState{
+		Num: num, State: publish.StateAbsent, UpdatedAt: now,
+	})
 }
 
 // effectiveStateLocked 返回章的有效状态：状态文件（含显式 absent tombstone）优先；
@@ -182,14 +180,22 @@ func (s *Server) effectiveState(author, title string, num int) string {
 	return s.effectiveStateLocked(author, title, num)
 }
 
-// hasStateRecordsLocked 报告该书是否存在任何章状态记录。调用方须持有 s.mu。
+// hasStateRecordsLocked 报告该书是否存在任何非 absent 状态记录（只剩 absent
+// tombstone 的书不算，不为它创建 book.json）。调用方须持有 s.mu。
 func (s *Server) hasStateRecordsLocked(author, title string) bool {
 	entries, err := os.ReadDir(filepath.Join(s.cfg.DataDir, "state", author, title))
 	if err != nil {
 		return false
 	}
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		var st chapterState
+		if !store.Load(filepath.Join(s.cfg.DataDir, "state", author, title, e.Name()), &st) {
+			continue
+		}
+		if st.State != publish.StateAbsent {
 			return true
 		}
 	}
