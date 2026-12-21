@@ -277,6 +277,12 @@ func (s *Server) rollbackSessionLocked(sess uploadSession, now time.Time) error 
 		if err := os.RemoveAll(s.stagingDir(sess.UploadID)); err != nil {
 			errs = append(errs, err)
 		}
+		if err := os.RemoveAll(s.stagingDir(sess.UploadID) + ".old"); err != nil {
+			errs = append(errs, err)
+		}
+		if err := os.RemoveAll(s.stagingDir(sess.UploadID) + ".discard"); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	// 重算总时长是 best-effort：book.json 损坏等只记录，不能把回退的 404/200 变成 500。
 	if err := s.recomputeBookTotalLocked(sess.Author, sess.Title); err != nil {
@@ -598,43 +604,58 @@ func chapterNumFromStateFile(name string) (int, error) {
 	return num, nil
 }
 
-// recoverUploading 在 serve 启动时清理残留上传会话与暂存文件，并把残留的
-// uploading 状态回退到上一个稳定状态后重算书总时长。
-// 位置以状态文件名解析出的章号为准，只认规范 %02d.json：非规范但可解析的记录在
-// 规范文件不存在时先写回稳定状态（absent 写 tombstone），写成功后再隔离到 .invalid/；
-// 规范文件已存在则不动规范记录、只隔离原文件；写规范失败保留原文件待下次重试。
-// 无法解析章号的只隔离到 .invalid/。
-// 上一稳定状态只接受 ready/off_shelf/absent；非法值按 absent 处理并记录错误。
+// restoreUploadBackupLocked 在启动恢复时用 data/staging/<uploadId>.old 旧版本
+// 覆盖章节目录：先把当前（可能是已替换的新版本）目录移到 .discard，再把备份
+// rename 回 target。备份不存在时不做任何事；rename 失败保留备份供下次重试。
+// 调用方须持有 s.mu。
+func (s *Server) restoreUploadBackupLocked(uploadID, target string) error {
+	if uploadID == "" || !isSafeNameSegment(uploadID) {
+		return nil
+	}
+	backup := s.stagingDir(uploadID) + ".old"
+	if _, err := os.Stat(backup); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("检查备份 %s: %w", backup, err)
+	}
+	discard := s.stagingDir(uploadID) + ".discard"
+	if _, err := os.Stat(target); err == nil {
+		_ = os.RemoveAll(discard)
+		if err := s.renamePath(target, discard); err != nil {
+			return fmt.Errorf("恢复前移动新目录 %s -> %s: %w", target, discard, err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("检查章节目录 %s: %w", target, err)
+	}
+	if err := s.renamePath(backup, target); err != nil {
+		return fmt.Errorf("恢复旧版本 %s -> %s: %w", backup, target, err)
+	}
+	return nil
+}
+
+func isPreservedStagingEntry(name string, preserved map[string]bool) bool {
+	for uid := range preserved {
+		if name == uid || name == uid+".old" || name == uid+".discard" {
+			return true
+		}
+	}
+	return false
+}
+
+// recoverUploading 在 serve 启动时恢复中断的替换、回退残留 uploading 状态、
+// 迁移/隔离非规范状态文件，并清理残留暂存与上传会话，最后重算涉及书的总时长。
+// 顺序：先按状态与 .old 备份恢复章节目录并回退状态，再清理 staging/uploads，
+// 避免误删待恢复的备份。章号一律以状态文件名解析出的 n 为准。
 func (s *Server) recoverUploading() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	var errs []error
-
-	if entries, err := os.ReadDir(s.uploadsDir()); err == nil {
-		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-				continue
-			}
-			if err := os.Remove(filepath.Join(s.uploadsDir(), e.Name())); err != nil && !os.IsNotExist(err) {
-				errs = append(errs, err)
-			}
-		}
-	} else if !os.IsNotExist(err) {
-		errs = append(errs, err)
-	}
-	if entries, err := os.ReadDir(s.stagingRoot()); err == nil {
-		for _, e := range entries {
-			if err := os.RemoveAll(filepath.Join(s.stagingRoot(), e.Name())); err != nil {
-				errs = append(errs, err)
-			}
-		}
-	} else if !os.IsNotExist(err) {
-		errs = append(errs, err)
-	}
-
 	type bookKey struct{ author, title string }
 	affected := map[bookKey]bool{}
+	preserved := map[string]bool{}
+
 	stateRoot := filepath.Join(s.cfg.DataDir, "state")
 	authors, err := os.ReadDir(stateRoot)
 	if err != nil && !os.IsNotExist(err) {
@@ -690,38 +711,88 @@ func (s *Server) recoverUploading() error {
 					}
 					continue
 				}
+				affected[bookKey{author, title}] = true
+				if st.State == publish.StateUploading && st.Prev != "" && st.Prev != publish.StateReady &&
+					st.Prev != publish.StateOffShelf && st.Prev != publish.StateAbsent {
+					errs = append(errs, fmt.Errorf("状态 %s 的 prev %q 非法，按 absent 处理", path, st.Prev))
+				}
 
 				if !canonical {
 					errs = append(errs, fmt.Errorf("状态 %s 文件名非规范，应为 %q", path, fmt.Sprintf("%02d.json", num)))
-					if st.State == publish.StateUploading && st.Prev != "" && st.Prev != publish.StateReady &&
-						st.Prev != publish.StateOffShelf && st.Prev != publish.StateAbsent {
-						errs = append(errs, fmt.Errorf("状态 %s 的 prev %q 非法，按 absent 处理", path, st.Prev))
+					if st.State == publish.StateUploading {
+						target := s.chapterDir(author, title, num)
+						if rErr := s.restoreUploadBackupLocked(st.UploadID, target); rErr != nil {
+							errs = append(errs, fmt.Errorf("非规范上传 %s 恢复备份失败: %w", st.UploadID, rErr))
+							if isSafeNameSegment(st.UploadID) {
+								preserved[st.UploadID] = true
+							}
+							// 保留原非规范文件与 backup，待下次启动重试。
+							continue
+						}
 					}
-					changed, mErrs := s.migrateNoncanonicalStateLocked(author, title, path, num, st, now)
-					errs = append(errs, mErrs...)
-					if changed {
-						affected[bookKey{author, title}] = true
+					if _, mErrs := s.migrateNoncanonicalStateLocked(author, title, path, num, st, now); len(mErrs) > 0 {
+						errs = append(errs, mErrs...)
 					}
 					continue
 				}
 
-				// 规范状态文件：只处理残留 uploading
+				// 规范状态文件：只处理残留 uploading，ready/off_shelf/absent 保持不变。
 				if st.State != publish.StateUploading {
 					continue
 				}
-				if st.Prev != "" && st.Prev != publish.StateReady &&
-					st.Prev != publish.StateOffShelf && st.Prev != publish.StateAbsent {
-					errs = append(errs, fmt.Errorf("状态 %s 的 prev %q 非法，按 absent 处理", path, st.Prev))
+				target := s.chapterDir(author, title, num)
+				if rErr := s.restoreUploadBackupLocked(st.UploadID, target); rErr != nil {
+					errs = append(errs, fmt.Errorf("上传 %s 恢复备份失败: %w", st.UploadID, rErr))
+					if isSafeNameSegment(st.UploadID) {
+						preserved[st.UploadID] = true
+					}
+					// 保留 backup 与 uploading 记录，待下次启动重试。
+					continue
 				}
 				prev, prevHash := normalizePrev(st.Prev, st.PrevHash)
 				if err := s.writeStableStateLocked(author, title, num, prev, prevHash, now); err != nil {
 					errs = append(errs, err)
-					continue
 				}
-				affected[bookKey{author, title}] = true
 			}
 		}
 	}
+
+	// 清理 staging 全部残留（保留恢复失败 upload 的 backup/暂存/discard）。
+	if entries, err := os.ReadDir(s.stagingRoot()); err == nil {
+		for _, e := range entries {
+			name := e.Name()
+			if isPreservedStagingEntry(name, preserved) {
+				continue
+			}
+			if err := os.RemoveAll(filepath.Join(s.stagingRoot(), name)); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		errs = append(errs, err)
+	}
+
+	// 删除全部 uploads/*.json，删除前读取 Author/Title 供重算总时长。
+	if entries, err := os.ReadDir(s.uploadsDir()); err == nil {
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			path := filepath.Join(s.uploadsDir(), e.Name())
+			var sess uploadSession
+			if loadErr := store.LoadErr(path, &sess); loadErr == nil {
+				if validSegment(sess.Author) && validSegment(sess.Title) {
+					affected[bookKey{sess.Author, sess.Title}] = true
+				}
+			}
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				errs = append(errs, err)
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		errs = append(errs, err)
+	}
+
 	for k := range affected {
 		if err := s.recomputeBookTotalLocked(k.author, k.title); err != nil {
 			errs = append(errs, err)

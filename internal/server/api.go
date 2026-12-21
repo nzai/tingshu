@@ -74,7 +74,7 @@ func (s *Server) handleLibrary(w http.ResponseWriter, _ *http.Request) {
 	writeJSONReply(w, reply)
 }
 
-func (s *Server) chapterDir(r *http.Request) (string, bool) {
+func (s *Server) requestChapterDir(r *http.Request) (string, bool) {
 	bookDir, ok := s.resolveBook(r.URL.Query().Get("book"))
 	if !ok {
 		return "", false
@@ -91,7 +91,7 @@ func (s *Server) chapterDir(r *http.Request) (string, bool) {
 }
 
 func (s *Server) handleChapter(w http.ResponseWriter, r *http.Request) {
-	dir, ok := s.chapterDir(r)
+	dir, ok := s.requestChapterDir(r)
 	if !ok {
 		writeErr(w, http.StatusNotFound, "没有这一章")
 		return
@@ -114,7 +114,7 @@ func (s *Server) handleChapter(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAudio(w http.ResponseWriter, r *http.Request) {
-	dir, ok := s.chapterDir(r)
+	dir, ok := s.requestChapterDir(r)
 	if !ok {
 		writeErr(w, http.StatusNotFound, "没有这一章")
 		return
@@ -130,7 +130,7 @@ func (s *Server) handleAudio(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleFigure(w http.ResponseWriter, r *http.Request) {
-	dir, ok := s.chapterDir(r)
+	dir, ok := s.requestChapterDir(r)
 	if !ok {
 		writeErr(w, http.StatusNotFound, "没有这一章")
 		return

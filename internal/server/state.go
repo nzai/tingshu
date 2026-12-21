@@ -125,7 +125,11 @@ func (s *Server) readStateLocked(author, title string, num int) (chapterState, b
 
 // saveStateLocked 保存章节状态。调用方须持有 s.mu。
 func (s *Server) saveStateLocked(author, title string, num int, st chapterState) error {
-	return store.Save(s.statePath(author, title, num), st)
+	path := s.statePath(author, title, num)
+	if s.saveStateFn != nil {
+		return s.saveStateFn(path, st)
+	}
+	return store.Save(path, st)
 }
 
 // clearStateLocked 物理删除章节状态文件（不存在不算错）。只用于整本清理/测试清场，

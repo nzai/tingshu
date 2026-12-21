@@ -34,6 +34,10 @@ type Server struct {
 	maxUploadSessionBytes int64
 	maxActiveUploads      int
 	recoverErr            error
+
+	// 测试注入钩子；nil 时分别走 os.Rename / store.Save。
+	renameFn    func(old, new string) error
+	saveStateFn func(path string, st chapterState) error
 }
 
 // New 建服务。
